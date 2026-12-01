@@ -1322,6 +1322,12 @@ CATALOG_ROWS.forEach(r=>{ if(LOVE.has(r[0]) && !r[12].split(" ").includes("roman
 // small-town novel rather than a narrator-driven one; The Whistler's investigator isn't a "gifted underdog".
 const FIX = {"london-falling--keefe": {5:384, 6:2026},
   "shotgun-lovesongs--butler": {10:1, 12:"emotional family nature coming"},
-  "the-whistler--grisham": {12:"crime conspiracy politics mystery"}};
+  "the-whistler--grisham": {11:"Lacy Stoltz #1 of 2", 12:"crime conspiracy politics mystery"},
+  // Lonesome Dove books numbered in publication order so the series tracker and Up Next can follow them.
+  "streets-of-laredo--mcmurtry": {11:"Lonesome Dove #2 of 4 (published order; sequel)"},
+  "dead-man-s-walk--mcmurtry": {11:"Lonesome Dove #3 of 4 (published order; prequel)"},
+  "comanche-moon--mcmurtry": {11:"Lonesome Dove #4 of 4 (published order; prequel)"},
+  "the-firm--grisham": {11:"The Firm #1 of 2"},
+  "the-exchange--grisham": {11:"The Firm #2 of 2"}};
 CATALOG_ROWS.forEach(r=>{ const f = FIX[r[0]]; if(f) for(const k in f) r[k] = f[k]; });
 })();
