@@ -36,7 +36,7 @@ const MODEL = {
   offLanePenalty: 0.15,
   lengthBoost: 0.1,
   seriesBoost: 0.08,
-  maxPred: 4.9,
+  maxPred: 4.95,
   // Books you didn't finish or passed on act as mild "less like this" examples.
   negWeight: {dnf:0.6, passed:0.3},
   negRating: {dnf:2, passed:2.5},  // used when there's no "rating so far"
@@ -46,6 +46,9 @@ const MODEL = {
   acclaim: {base:0.03, early:0.1},
   // Books on your want-to-read list hint at what interests you: books like them get a nudge.
   wantLift: 0.3, wantWeight: 0.15,
+  // Traits you consistently score low: at least `min` scored books, averaging `dev` below your mean.
+  dislike: {min:4, dev:-0.2, mult:0.4, cap:0.3, total:0.45},
+  noDislikes: true,   // switched on per reader once it's shown to help (see calibrate in app.js)
   active: null  // per-reader weights from tuneWeights(), when they beat the defaults
 };
 
@@ -77,14 +80,37 @@ function similarity(c, r, skip){
   return tot ? (s/tot) * (0.5 + 0.5*tot/full) : 0;
 }
 
-function tasteProfile(rated){
+// Traits the dislike learner looks at: themes, a length band and pace. Dialogue level is deliberately left out,
+// so a few talky books you scored low never count against every talky book.
+const feats = b => [...(b.tags||[]), b.p ? "len:"+lenIdx(b.p) : null, b.pace ? "pace:"+b.pace : null].filter(x=>x!==null && x!=="len:-1");
+const featName = f => f.startsWith("len:") ? `${LEN_BUCKETS[+f.slice(4)][0]} pages` : f.startsWith("pace:") ? ({1:"Slow-burn pace",2:"Steady pace",3:"Fast pace"})[f.slice(5)] : (TAGS[f]||f);
+
+// extras: soft evidence that isn't a finished rating, as {f:[features], dev, w}. Books you didn't finish or passed on,
+// and reasons you confirmed for a big miss.
+function tasteProfile(rated, extras=[]){
   const n = rated.length, sum = rated.reduce((a,b)=>a+b.r,0);
   const mean = (sum + MODEL.priorMean*MODEL.priorWeight) / (n + MODEL.priorWeight);
   const raw = n ? sum/n : null;
+  // Your personal curve: how spread out your scores are. Someone who scores everything 70 to 90 gets
+  // boosts and penalties scaled down to match; a wide scorer gets them scaled up.
+  const ss = rated.reduce((a,b)=>a+(b.r-(raw||mean))**2,0);
+  const sd = Math.sqrt((ss + 0.75*0.75*MODEL.priorWeight) / (n + MODEL.priorWeight));
+  const k = Math.max(0.6, Math.min(1.5, sd/0.75));
   const acc = {};
   rated.forEach(r=>r.tags.forEach(t=>{ (acc[t] ||= {n:0,dev:0,sum:0}); acc[t].n++; acc[t].dev += r.r-mean; acc[t].sum += r.r; }));
   const aff = {}; for(const t in acc) aff[t] = {n:acc[t].n, avg:acc[t].sum/acc[t].n, dev:acc[t].dev/(acc[t].n+1)};
-  return {mean, raw, n, aff};
+  // Dislike learner: traits you consistently score below your own average become real penalties.
+  const F = {};
+  const addF = (fs, dev, w, low) => fs.forEach(f=>{ const x = (F[f] ||= {n:0, dev:0, low:0, rn:0, rsum:0}); x.n += w; x.dev += dev*w; if(low) x.low += w; });
+  rated.forEach(r=>{ addF(feats(r), r.r-mean, 1, r.r < mean-0.1); feats(r).forEach(f=>{ F[f].rn++; F[f].rsum += r.r; }); });
+  // Reasons you confirmed for a big miss always count, in whichever direction the miss went.
+  const likes = {}, confNeg = {};
+  extras.forEach(x=>{ if(x.c){ x.f.forEach(f=>{ if(x.dev<0) confNeg[f] = Math.min(2, (confNeg[f]||0)+1); else likes[f] = Math.min(0.2, (likes[f]||0) + 0.1); }); }
+    else if(x.dev<0) addF(x.f, x.dev, x.w, true); });
+  const D = MODEL.dislike, dis = {};
+  for(const f in F){ const x = F[f]; if(x.rn < D.min) continue; const avgDev = x.dev/x.n;
+    if(avgDev <= D.dev && x.low/x.n >= 0.6) dis[f] = {pen: Math.max(-D.cap, avgDev*D.mult*x.n/(x.n+2)), n:x.rn, avg: x.rn ? x.rsum/x.rn : null}; }
+  return {mean, raw, n, aff, sd, k, dis, likes, confNeg};
 }
 
 function fitFor(c, rated, TP, prefs, neg=[]){
@@ -103,6 +129,16 @@ function fitFor(c, rated, TP, prefs, neg=[]){
   const known = c.tags.filter(t=>TP.aff[t]);
   const tagDev = known.length ? known.reduce((a,t)=>a+TP.aff[t].dev,0)/known.length : 0;
   let pred = mean + MODEL.blend.neighbors*knn + MODEL.blend.tags*tagDev;
+  const K = MODEL.noCurve ? 1 : (TP.k || 1);
+  // Traits you consistently score low, and reasons you confirmed for past misses.
+  const fs = feats(c);
+  // Learned dislikes only count for readers where they've been shown to improve predictions (the app checks);
+  // reasons you confirmed yourself always count.
+  const dislikes = fs.map(f=>{ const learned = !MODEL.noDislikes && TP.dis && TP.dis[f] ? TP.dis[f].pen : 0, conf = (TP.confNeg||{})[f] ? -0.12*TP.confNeg[f] : 0;
+    const pen = Math.min(learned, conf, 0) + (learned && conf ? conf*0.5 : 0); return [f, pen]; }).filter(x=>x[1]<0).sort((a,b)=>a[1]-b[1]);
+  const disPen = Math.max(-MODEL.dislike.total, dislikes.reduce((a,x)=>a+x[1],0));
+  const likeLift = Math.min(0.25, fs.reduce((a,f)=>a+((TP.likes||{})[f]||0),0));
+  pred += disPen + likeLift;
   // Author track record
   let author = null;
   const byAuthor = rated.filter(r=>r.a && r.a===c.a && r.id!==c.id);
@@ -112,28 +148,28 @@ function fitFor(c, rated, TP, prefs, neg=[]){
     pred += adj; author = {n:byAuthor.length, avg, adj};
   }
   // Acclaim
-  const acclaim = c.aw ? MODEL.acclaim.base + MODEL.acclaim.early*MODEL.priorWeight/(rated.length+MODEL.priorWeight) : 0;
+  const acclaim = c.aw ? (MODEL.acclaim.base + MODEL.acclaim.early*MODEL.priorWeight/(rated.length+MODEL.priorWeight))*K : 0;
   pred += acclaim;
   const hooks = prefs.hooks.filter(h=>c.tags.includes(h));
-  pred += hooks.length*MODEL.hookBoost;
+  pred += hooks.length*MODEL.hookBoost*K;
   const offLane = prefs.lanes.length && c.lane && !prefs.lanes.includes(c.lane);
-  if(offLane) pred -= MODEL.offLanePenalty;
+  if(offLane) pred -= MODEL.offLanePenalty*K;
   const L = lenIdx(c.p);
-  if(prefs.length==="short" && L>=0 && L<=1) pred += MODEL.lengthBoost;
-  if(prefs.length==="medium" && (L===1||L===2)) pred += MODEL.lengthBoost;
-  if(prefs.length==="long" && L>=3) pred += MODEL.lengthBoost;
-  if(prefs.series==="standalone" && !c.series) pred += MODEL.seriesBoost;
-  if(prefs.series==="series" && c.series && !/stands alone/.test(c.series)) pred += MODEL.seriesBoost;
+  if(prefs.length==="short" && L>=0 && L<=1) pred += MODEL.lengthBoost*K;
+  if(prefs.length==="medium" && (L===1||L===2)) pred += MODEL.lengthBoost*K;
+  if(prefs.length==="long" && L>=3) pred += MODEL.lengthBoost*K;
+  if(prefs.series==="standalone" && !c.series) pred += MODEL.seriesBoost*K;
+  if(prefs.series==="series" && c.series && !/stands alone/.test(c.series)) pred += MODEL.seriesBoost*K;
   const score = pred;                       // uncapped, used for ranking
-  pred = Math.max(1, Math.min(MODEL.maxPred, pred));
-  // Fit is the predicted rating on a 0-100 scale, so the two always agree: 3★ = 20, 4★ = 60, 4.5★ = 80, 5★ = 100.
+  pred = Math.max(0.5, Math.min(MODEL.maxPred, pred));
+  // Ratings are stored in star units (score/20): an 80 is 4.0. Fit stretches the prediction for ranking and rings.
   const fit = fitFromStars(score);
   const strong = known.filter(t=>TP.aff[t].n>=2 && TP.aff[t].avg>=Math.max(4.3, (TP.raw||4)+0.2)).sort((a,b)=>TP.aff[b].avg-TP.aff[a].avg);
   const warn = negSims.find(s=>s.score>0.55) || null;
   // How much to trust the number: lots of close matches among your ratings, or a best guess?
   const close = sims.filter(s=>s.score>0.45).length, top = sims[0] ? sims[0].score : 0;
   const conf = rated.length<5 ? "low" : (close>=3 && top>0.5) ? "high" : top>=0.35 ? "medium" : "low";
-  return {pred, score, fit, hooks, offLane, strong, near: sims.slice(0,3), warn, author, acclaim, conf};
+  return {pred, score, fit, hooks, offLane, strong, near: sims.slice(0,3), warn, author, acclaim, conf, dislikes, top};
 }
 
 // Per-reader weights: try scaling each detail up or down and keep what predicts this reader's own

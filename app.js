@@ -6,8 +6,11 @@ const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = n => Math.round(n).toLocaleString("en-US");
 const fmt1 = n => (Math.round(n*10)/10).toFixed(1);
-const starTxt = r => r ? `${r%1 ? r.toFixed(1) : r}★` : "–";
-const rCls = r => !r ? "r0" : r>=5 ? "r5" : r>=4 ? "r4" : r>=3 ? "r3" : "r2";
+// Scores are out of 100. Internally they're kept in "star units" (score / 20), so 80 is stored as 4.0;
+// that keeps old backups, Goodreads imports and friends' links working unchanged.
+const pt = r => Math.round(r*20);
+const starTxt = r => r ? String(pt(r)) : "–";
+const rCls = r => !r ? "r0" : r>=4.5 ? "r5" : r>=4 ? "r4" : r>=3 ? "r3" : "r2";
 const TALK = ["","Light","Moderate","Heavy"], PACE = ["","Slow burn","Steady","Fast"];
 const today = () => new Date().toISOString().slice(0,10);
 const dateTxt = d => d ? new Date(d+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}) : "";
@@ -27,10 +30,13 @@ const CATIDX = {}; CAT.forEach(b=>{ CATIDX[normT(b.t)+"|"+lastName(b.a)] = b; (C
 
 /* ---------- reader state (this browser only) ---------- */
 const KEY = "bookshelf-v1";
-const blank = () => ({v:1, profile:{name:"", lanes:[], hooks:[], favorites:[], length:null, series:"mix", onboarded:false, created:today()}, shelf:{}, custom:{}, next:null, lastBackup:null, friends:{}, hints:{}, tuned:null, rateSkip:[], log:{}, suggest:{}});
+const blank = () => ({v:1, profile:{name:"", lanes:[], hooks:[], favorites:[], length:null, series:"mix", onboarded:false, created:today()}, shelf:{}, custom:{}, next:null, lastBackup:null, friends:{}, hints:{}, tuned:null, rateSkip:[], log:{}, suggest:{}, queue:[], cmp:[], calib:null});
 const STATUSES = ["read","reading","want","passed","dnf"];
 const FORMATS = {print:"Print", ebook:"Ebook", audio:"Audiobook"};
 let S = (()=>{ try{ const s = JSON.parse(localStorage.getItem(KEY)); if(s && s.v===1) return Object.assign(blank(), s); }catch(e){} return blank(); })();
+if(!Array.isArray(S.queue)) S.queue = [];
+if(!Array.isArray(S.cmp)) S.cmp = [];
+if(S.next){ if(!S.queue.includes(S.next) && (S.shelf[S.next]||{}).st==="want") S.queue.unshift(S.next); S.next = null; }
 
 /* Anything that arrives from a file or a link is cleaned before use, so a bad or hostile file can't break the page. */
 const isDate = d => typeof d==="string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
@@ -44,8 +50,11 @@ function cleanBook(b, id){
 }
 function cleanEntry(e){
   const out = {st:STATUSES.includes(e.st)?e.st:null, at:isDate(e.at)||today()};
-  const r = numIn(e.r,0.5,5), dr = numIn(e.dr,0.5,5), pct = numIn(e.pct,0,100);
-  if(r) out.r = Math.round(r*2)/2; if(dr) out.dr = Math.round(dr*2)/2; if(pct!==null) out.pct = Math.round(pct);
+  const r = numIn(e.r,0.05,5), dr = numIn(e.dr,0.05,5), pct = numIn(e.pct,0,100);
+  if(r) out.r = Math.round(r*20)/20; if(dr) out.dr = Math.round(dr*20)/20; if(pct!==null) out.pct = Math.round(pct);
+  const pr = numIn(e.pr,1,100); if(pr) out.pr = Math.round(pr);
+  if(typeof e.why==="string" && /^[a-z]+(:\d)?$/.test(e.why)) out.why = e.why;
+  const sk = numIn(e.skip,1,99); if(sk) out.skip = Math.round(sk);
   ["start","fin","stop"].forEach(k=>{ const d=isDate(e[k]); if(d) out[k]=d; });
   if(e.note) out.note = str(e.note, 4000);
   if(FORMATS[e.fmt]) out.fmt = e.fmt;
@@ -64,7 +73,9 @@ function cleanState(j){
   for(const [k,v] of Object.entries(j.hints||{})){ if(/^[a-z0-9]{1,20}$/.test(k) && isDate(v)) s.hints[k] = v; }
   for(const [id,b] of Object.entries(j.custom||{})) if(b && typeof b==="object" && /^(gr|ol)-[a-z0-9-]+$/.test(id)) s.custom[id] = cleanBook(b, id);
   for(const [id,e] of Object.entries(j.shelf)){ if(!e || typeof e!=="object" || !(CATMAP[id] || s.custom[id])) continue; const c = cleanEntry(e); if(c) s.shelf[id] = c; }
-  s.next = typeof j.next==="string" && s.shelf[j.next] ? j.next : null;
+  s.queue = (Array.isArray(j.queue)?j.queue:[]).filter(id=>typeof id==="string" && s.shelf[id] && s.shelf[id].st==="want").slice(0,200);
+  if(typeof j.next==="string" && s.shelf[j.next] && s.shelf[j.next].st==="want" && !s.queue.includes(j.next)) s.queue.unshift(j.next);
+  s.cmp = (Array.isArray(j.cmp)?j.cmp:[]).filter(k=>typeof k==="string" && k.length<200).slice(-400);
   if(j.tuned && typeof j.tuned==="object"){ const w = j.tuned.weights; const ok = w && typeof w==="object" && Object.keys(MODEL.weights).every(k=>numIn(w[k],0,50)!==null);
     s.tuned = {n:numIn(j.tuned.n,0,1e5)||0, at:isDate(j.tuned.at)||today(), before:numIn(j.tuned.before,0,5)||0, after:numIn(j.tuned.after,0,5)||0, weights: ok ? Object.fromEntries(Object.keys(MODEL.weights).map(k=>[k,+w[k]])) : null}; }
   for(const [d,n] of Object.entries(j.log||{}).slice(-1500)){ const v = numIn(n,0,5000); if(isDate(d) && v) s.log[d] = Math.round(v); }
@@ -86,38 +97,101 @@ function setEntry(id, patch){
   const cur = S.shelf[id] || {at:today()};
   const next = {...cur, ...patch};
   if(next.st===null){ delete S.shelf[id]; } else S.shelf[id] = next;
-  if(S.next===id && next.st!=="want") S.next = null;
+  if(next.st!=="want" && (S.queue||[]).includes(id)) S.queue = S.queue.filter(x=>x!==id);
   save(); changed(); if(PERSIST!==true) protect();
 }
 
 /* ---------- derived ---------- */
 let RATED = [], TP = null, FIT = {}, PREFS = null, NEG = [];
 function readBooks(){ return Object.entries(S.shelf).filter(([,e])=>e.st==="read").map(([id,e])=>({...book(id), ...e, id})).filter(b=>b.t); }
+// How much a rating counts by its age. hl = half-life in years (null = every rating counts the same).
+// Learned from your own history once you have enough dated ratings; 4 years until then.
+const ageYears = b => { const d = b.fin||b.at; return d ? Math.max(0, (Date.now() - new Date(d+"T12:00:00").getTime())/31557600000) : 2; };
+const ageWeight = (age, hl) => hl ? Math.max(0.25, Math.pow(0.5, age/hl)) : 1;
+const halfLife = () => S.calib && "hl" in S.calib ? S.calib.hl : 4;
+function softEvidence(){
+  // Books you didn't finish or passed on, plus reasons you confirmed for a big miss, feed the dislike learner.
+  const out = [];
+  Object.entries(S.shelf).forEach(([id,e])=>{ const b = book(id); if(!b) return;
+    if(e.st==="dnf") out.push({f:feats(b), dev:(e.dr||MODEL.negRating.dnf) - (TP0mean()), w:(e.pct||0)<25 ? 0.8 : 0.5});
+    if(e.st==="passed") out.push({f:feats(b), dev:MODEL.negRating.passed - TP0mean(), w:0.3});
+    if(e.st==="read" && e.r && e.pr && e.why && e.why!=="other") out.push({f:[e.why], dev:(pt(e.r)-e.pr)/20, w:1, c:true}); });
+  return out;
+}
+let _m0 = null; const TP0mean = () => _m0 ?? 3.9;
 function recompute(){
-  // Recency weight: a rating from 4+ years ago counts about half as much as one from this year.
-  const nowY = Date.now()/31557600000;
-  RATED = readBooks().filter(b=>b.r>0).map(b=>{ const d = b.fin||b.at; const age = d ? Math.max(0, nowY - new Date(d+"T12:00:00").getTime()/31557600000) : 2; return {...b, rw: Math.max(0.4, Math.pow(0.5, age/4))}; });
-  TP = tasteProfile(RATED);
+  const hl = halfLife();
+  RATED = readBooks().filter(b=>b.r>0).map(b=>({...b, rw: ageWeight(ageYears(b), hl)}));
+  _m0 = tasteProfile(RATED).mean;
+  TP = tasteProfile(RATED, softEvidence());
   PREFS = {lanes:S.profile.lanes||[], hooks:S.profile.hooks||[], favorites:S.profile.favorites||[], length:S.profile.length, series:S.profile.series};
-  NEG = Object.entries(S.shelf).filter(([,e])=>e.st==="dnf"||e.st==="passed"||e.st==="want").map(([id,e])=>{ const b = book(id); return b && (e.st==="want" ? {...b, id, st:"want"} : {...b, id, st:e.st, r:e.st==="dnf"&&e.dr ? e.dr : MODEL.negRating[e.st], w:MODEL.negWeight[e.st]}); }).filter(Boolean);
+  // Want-to-read books nudge recommendations toward books like them, except ones that have sat untouched
+  // for 6 months or that you've skipped twice in Up Next: those become a mild "maybe not".
+  const q = new Set(S.queue||[]);
+  NEG = Object.entries(S.shelf).filter(([,e])=>e.st==="dnf"||e.st==="passed"||e.st==="want").map(([id,e])=>{ const b = book(id); if(!b) return null;
+    if(e.st==="want"){ const stale = (e.skip||0)>=2 || (!q.has(id) && daysSince(e.at)>180); return stale ? {...b, id, st:"stale", r:MODEL.negRating.passed, w:0.12} : {...b, id, st:"want"}; }
+    return {...b, id, st:e.st, r:e.st==="dnf"&&e.dr ? e.dr : MODEL.negRating[e.st], w:e.st==="dnf" && (e.pct||0)<25 ? 0.75 : MODEL.negWeight[e.st]}; }).filter(Boolean);
   FIT = {}; SN = null;
   MODEL.active = S.tuned && S.tuned.weights ? S.tuned.weights : null;
+  MODEL.noDislikes = !(S.calib && S.calib.dis);
   scheduleTuning();
 }
 // Retune when someone has 15+ ratings and their count has moved by 5 since the last tune.
+// Calibration (accuracy report, bias correction, how fast old ratings fade) re-checks every 3 new ratings from 8 on.
 let tuneT = null;
 function scheduleTuning(){
   const n = RATED.length; clearTimeout(tuneT);
-  if(n<15){ if(S.tuned){ S.tuned = null; MODEL.active = null; } return; }
-  if(S.tuned && Math.abs(S.tuned.n - n) < 5) return;
+  if(n<15 && S.tuned){ S.tuned = null; MODEL.active = null; }
+  if(n<8){ if(S.calib){ S.calib = null; FIT = {}; } return; }
+  const sig = hashN(RATED.map(b=>b.id+":"+pt(b.r)).sort().join("|")) + ":" + n;
+  const needTune = n>=15 && (!S.tuned || Math.abs(S.tuned.n - n) >= 5);
+  const needCal = !S.calib || S.calib.v!==3 || S.calib.sig!==sig;
+  if(!needTune && !needCal) return;
   tuneT = setTimeout(()=>{
-    const t = tuneWeights(RATED, PREFS, 80);
-    S.tuned = {n: RATED.length, at: today(), before: t.before, after: t.after, weights: t.weights};
-    save(); MODEL.active = t.weights; FIT = {}; VIEWS.forEach(v=>dirty.add(v));
-    if(current && VIEWS.includes(current) && !(document.activeElement && document.activeElement.tagName==="TEXTAREA")) renderView(current);
+    if(needTune){ const t = tuneWeights(RATED, PREFS, 80); S.tuned = {n: RATED.length, at: today(), before: t.before, after: t.after, weights: t.weights}; MODEL.active = t.weights; }
+    S.calib = calibrate(); S.calib.sig = sig;
+    save(); recomputeLight();
+    VIEWS.forEach(v=>dirty.add(v));
+    if(current && VIEWS.includes(current) && !(document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName))) renderView(current);
   }, 1500);
 }
-function fit(id){ if(!FIT[id]){ const b = book(id); FIT[id] = fitFor(b, RATED, TP, PREFS, NEG); } return FIT[id]; }
+function recomputeLight(){ const hl = halfLife(); RATED = RATED.map(b=>({...b, rw: ageWeight(ageYears(b), hl)})); FIT = {}; SN = null; }
+// Hide each rating in turn, predict it from the rest, and see how far off the model is.
+function looPreds(rated, extras){ return rated.map(r=>{ const o = rated.filter(x=>x!==r); return {r, p: fitFor(r, o, tasteProfile(o, extras), PREFS, NEG.filter(x=>x.id!==r.id)).pred}; }); }
+function calibrate(){
+  const base = readBooks().filter(b=>b.r>0).sort((a,b)=>String(b.fin||b.at||"").localeCompare(String(a.fin||a.at||""))).slice(0,120);
+  const extras = softEvidence(), mae = L => L.reduce((a,x)=>a+Math.abs(x.p-x.r.r),0)/L.length;
+  // 1. Taste drift: which half-life predicts your recent ratings best? Needs dated ratings to mean anything.
+  const dated = base.filter(b=>b.fin).length;
+  const saved = MODEL.noDislikes; MODEL.noDislikes = true;
+  const run = h => { const L = looPreds(base.map(b=>({...b, rw:ageWeight(ageYears(b), h)})), extras); return {h, L, e:mae(L)}; };
+  let best = run(4);
+  if(dated>=12) [null, 8, 2, 1].forEach(h=>{ const x = run(h); if(x.e < best.e - 0.02) best = x; });
+  // Learned dislikes stay off unless they make your own predictions better.
+  MODEL.noDislikes = false;
+  const withDis = {h:best.h, L:looPreds(base.map(b=>({...b, rw:ageWeight(ageYears(b), best.h)})), extras)}; withDis.e = mae(withDis.L);
+  const useDis = withDis.e < best.e - 0.01; if(useDis) best = withDis;
+  MODEL.noDislikes = !useDis;
+  let hl = best.h, preds = best.L, err = best.e;
+  // 2. Consistent misses: fit actual = mean + shift + slope*(pred - mean), shrunk toward "no change" with few ratings.
+  const n = preds.length, mp = preds.reduce((a,x)=>a+x.p,0)/n, ma = preds.reduce((a,x)=>a+x.r.r,0)/n;
+  let sxy=0, sxx=0; preds.forEach(x=>{ sxy += (x.p-mp)*(x.r.r-ma); sxx += (x.p-mp)**2; });
+  const w = n/(n+15), slopeRaw = sxx>1e-6 ? sxy/sxx : 1;
+  let cal = {mp, shift: w*(ma-mp), slope: Math.max(0.7, Math.min(1.3, 1 + w*(slopeRaw-1)))};
+  const apply = (p, c) => c ? c.mp + c.shift + c.slope*(p - c.mp) : p;
+  const errCal = preds.reduce((a,x)=>a+Math.abs(apply(x.p,cal)-x.r.r),0)/n;
+  if(!(errCal < err - 0.005)) cal = null;
+  const P = preds.map(x=>({id:x.r.id, p:pt(Math.max(0.5,Math.min(4.95,apply(x.p,cal)))), r:pt(x.r.r)}));
+  const bands = [[90,101,"90 and up"],[80,90,"80–89"],[70,80,"70–79"],[0,70,"Under 70"]].map(([lo,hi,label])=>{ const g = P.filter(x=>x.p>=lo && x.p<hi); return {label, n:g.length, pred: g.length ? g.reduce((a,x)=>a+x.p,0)/g.length : null, act: g.length ? g.reduce((a,x)=>a+x.r,0)/g.length : null}; }).filter(b=>b.n);
+  const misses = [...P].sort((a,b)=>Math.abs(b.p-b.r)-Math.abs(a.p-a.r)).filter(x=>Math.abs(x.p-x.r)>=12).slice(0,6);
+  return {v:3, n: RATED.length, at: today(), hl, cal, dis: useDis, mae: P.reduce((a,x)=>a+Math.abs(x.p-x.r),0)/n, maeRaw: err*20, bands, misses, within10: P.filter(x=>Math.abs(x.p-x.r)<=10).length/n};
+}
+const applyCal = p => { const c = S.calib && S.calib.cal; return c ? Math.max(0.5, Math.min(4.95, c.mp + c.shift + c.slope*(p - c.mp))) : p; };
+function fit(id){ if(!FIT[id]){ const b = book(id); const f = fitFor(b, RATED, TP, PREFS, NEG);
+    if(S.calib && S.calib.cal){ const c = S.calib.cal; f.rawPred = f.pred; f.pred = applyCal(f.pred); f.score = c.mp + c.shift + c.slope*(f.score - c.mp); f.fit = fitFromStars(f.score); }
+    FIT[id] = f; } return FIT[id]; }
+// Where a predicted score would land among everything you've scored: "about your top 15%".
+function percentile(pred){ if(RATED.length<8) return null; const p = pt(pred); const above = RATED.filter(b=>pt(b.r)>p).length; return Math.max(1, Math.round((above + 0.5)/RATED.length*100)); }
 function pagesPerDay(){
   const done = readBooks().filter(b=>b.start && b.fin && b.p);
   const spans = done.map(b=>({p:b.p, d:Math.max(1,(new Date(b.fin)-new Date(b.start))/864e5)})).filter(x=>x.d<400);
@@ -167,8 +241,16 @@ const seriesNextAfter = id => { const p = parseSeries((CATMAP[id]||{}).series); 
 const hrs = p => p*1.5/60;
 const isSparse = b => !b.cat && (!b.lane || !b.pace || !b.talk || !b.pov || b.tags.length<2);
 function candidates(){ return CAT.filter(b=>{ const s = status(b.id); return !s || s==="want"; }).concat(Object.values(S.custom).filter(b=>status(b.id)==="want")); }
+/* ---------- Up Next queue: your own ordered list of what to read next ---------- */
+const queue = () => (S.queue||[]).filter(id=>status(id)==="want" && book(id));
+const queueIdx = id => queue().indexOf(id);
+function qAdd(id, front){ const q = queue().filter(x=>x!==id); front ? q.unshift(id) : q.push(id); S.queue = q; }
+function qRemove(id){ S.queue = queue().filter(x=>x!==id); }
+function qMove(id, d){ const q = queue(), i = q.indexOf(id), j = i+d; if(i<0 || j<0 || j>=q.length) return; [q[i],q[j]] = [q[j],q[i]]; S.queue = q; }
+// Skipping sends a book to the back. Skip the same book twice and it starts counting as a mild "maybe not".
+function qSkip(id){ const q = queue().filter(x=>x!==id); q.push(id); S.queue = q; const e = S.shelf[id]; if(e) e.skip = Math.min(99, (e.skip||0)+1); }
 function upNext(){
-  if(S.next && status(S.next)==="want") return {b:book(S.next), auto:false};
+  const q = queue(); if(q.length) return {b:book(q[0]), auto:false};
   const pool = candidates().filter(b=>(!PREFS.lanes.length || PREFS.lanes.includes(b.lane)) && (status(b.id)==="want" || !seriesBlocked(b)));
   const want = pool.filter(b=>status(b.id)==="want").sort((a,c)=>fit(c.id).score-fit(a.id).score);
   if(want.length) return {b:want[0], auto:true, fromList:true};
@@ -194,15 +276,17 @@ document.addEventListener("toggle", e=>{ const d=e.target; if(d.classList && d.c
 function whyLines(b){
   const f = fit(b.id), out = [], sn = nextInSeriesFor(b.id);
   if(sn) out.push(sn.gap ? `Continues the ${sn.name} series: you've read up to ${sn.after.t}, and this is #${sn.k}.` : `Next in the ${sn.name} series, after ${sn.after.t}${entry(sn.after.id).r?` (${starTxt(entry(sn.after.id).r)})`:""}.`);
+  if(RATED.length>=8 && (!status(b.id) || status(b.id)==="want")){ const pc = percentile(f.pred); if(pc!==null) out.push(pc<=50 ? `Predicted ${pt(f.pred)}, which would put it in about your top ${pc}% of books you've scored.` : `Predicted ${pt(f.pred)}, around the middle or lower half of what you've scored.`); }
   if(f.hooks.length) out.push(`Has ${f.hooks.length===1?"one":f.hooks.length} of the things you said hook you: ${f.hooks.map(h=>TAGS[h].toLowerCase()).join(", ")}.`);
   const good = f.near.filter(x=>x.score>0.35 && x.r.r>=Math.max(4,(TP.raw||4))).slice(0,2);
   if(good.length) out.push(`Most like ${good.map(x=>`${x.r.t} (${starTxt(x.r.r)})`).join(" and ")}.`);
-  if(f.author) out.push(`You've rated ${f.author.n} books by ${b.a}, averaging ${fmt1(f.author.avg)}★${f.author.adj>=0.05?", so this one gets a boost":f.author.adj<=-0.05?", so this one is marked down a little":""}.`);
+  if(f.author) out.push(`You've rated ${f.author.n} books by ${b.a}, averaging ${pt(f.author.avg)}${f.author.adj>=0.05?", so this one gets a boost":f.author.adj<=-0.05?", so this one is marked down a little":""}.`);
   if(f.acclaim>=0.05 && b.aw) out.push(`Award winner (${b.aw}).`);
-  if(f.strong.length){ const t=f.strong[0]; out.push(`Books you've rated with “${TAGS[t]}” average ${fmt1(TP.aff[t].avg)}★.`); }
+  if(f.strong.length){ const t=f.strong[0]; out.push(`Books you've rated with “${TAGS[t]}” average ${pt(TP.aff[t].avg)}.`); }
   const top = f.near[0];
   if(top && top.score>0.45 && top.r.r < (TP.raw||4)-0.4) out.push(`Heads up: it's closest to ${top.r.t}, which you rated ${starTxt(top.r.r)}.`);
   if(f.warn) out.push(`Heads up: it's a lot like ${f.warn.r.t}, which you ${f.warn.r.st==="dnf"?"didn't finish":"passed on"}. That lowers its score a little.`);
+  if(f.dislikes && f.dislikes.length){ const [k] = f.dislikes[0], dx = TP.dis[k]; out.push(`Marked down: you tend to score books with ${featName(k).toLowerCase()} lower than your usual${dx && dx.avg?` (they average ${pt(dx.avg)} for you)`:""}.`); }
   if(f.offLane) out.push(`It's outside the genres you picked (${b.lane}).`);
   if(f.conf==="low" && RATED.length>=5) out.push("This one's a best guess: none of the books you've rated are very much like it.");
   if(b.p) out.push(`About ${dd(daysFor(b.p))} at ${pagesPerDay().basis} (${pagesPerDay().ppd} pages a day).`);
@@ -223,7 +307,7 @@ function statsGrid(b, e){
   if(b.talk) rows.push(["Dialogue", `${meter(b.talk)}${TALK[b.talk]}`, true]);
   if(b.pace) rows.push(["Pace", `${meter(b.pace)}${PACE[b.pace]}`, true]);
   if(b.aw) rows.push(["Awards", b.aw]);
-  if(b.gr) rows.push(["Goodreads average", `${b.gr.toFixed(2)}★`]);
+  if(b.gr) rows.push(["Goodreads average", `${b.gr.toFixed(2)} of 5 (about ${pt(b.gr)})`]);
   if(e && e.fmt) rows.push(["Format", FORMATS[e.fmt]]);
   if(e && e.start) rows.push(["Started", dateTxt(e.start)]);
   if(e && e.st==="dnf"){ rows.push(["Stopped at", `${e.pct||0}%${b.p?` · about page ${fmt(b.p*(e.pct||0)/100)}`:""}`]); if(e.stop) rows.push(["Stopped", dateTxt(e.stop)]); if(e.dr) rows.push(["Rating so far", starTxt(e.dr)]); }
@@ -246,23 +330,33 @@ function pills(b){
 }
 function scoreBadge(b){
   const e = entry(b.id);
-  if(e && e.st==="read") return `<span class="score ${rCls(e.r)}" title="Your rating"><span><b>${e.r ? (e.r%1?e.r.toFixed(1):e.r) : "–"}</b><small>${e.r?"stars":"unrated"}</small></span></span>`;
+  if(e && e.st==="read") return `<span class="score ${rCls(e.r)}" title="Your score out of 100"><span><b>${e.r ? pt(e.r) : "–"}</b><small>${e.r?"your score":"unrated"}</small></span></span>`;
   if(e && e.st==="dnf") return `<span class="score fit dnf" style="--v:${e.pct||0}" title="Where you stopped"><span><b>${e.pct||0}%</b><small>stopped</small></span></span>`;
   if(e && e.st==="reading") return `<span class="score fit" style="--v:${e.pct||0}" title="Progress"><span><b>${e.pct||0}%</b><small>read</small></span></span>`;
   const f = fit(b.id);
-  return `<span class="score fit" style="--v:${f.fit}" title="Fit score"><span><b>${f.fit}</b><small>fit</small></span></span>`;
+  return `<span class="score fit${f.conf==="low"&&RATED.length>=5?" guess":""}" style="--v:${f.fit}" title="Predicted score for you, out of 100${f.conf==="low"?" (best guess)":""}"><span><b>${RATED.length?pt(f.pred):"–"}</b><small>${RATED.length?(f.conf==="low"&&RATED.length>=5?"guess":"for you"):"predicted"}</small></span></span>`;
 }
-// Tap a star for a whole rating; tap the same star again for a half (4 -> 3.5), and again to go back.
-function ratingSelect(id, r, attr="data-rate", label="Your rating"){
-  const kind = attr==="data-drate" ? "dr" : "r";
-  const stars = [1,2,3,4,5].map(i=>`<button type="button" class="star ${r>=i?"full":r>=i-0.5?"half":""}" data-star="${i}" data-sid="${esc(id)}" data-skind="${kind}" aria-label="${i} star${i>1?"s":""}">★</button>`).join("");
-  return `<div class="ctrl"><span class="lbl">${label}</span><div class="stars" role="group" aria-label="${label}">${stars}<span class="sval">${r?starTxt(r):"Tap to rate"}</span>${r?`<button type="button" class="btn quiet sclear" data-star="0" data-sid="${esc(id)}" data-skind="${kind}">Clear</button>`:""}</div></div>`;
+// Scores out of 100: drag the slider or type a number. Nothing is saved until you let go or leave the box.
+function ratingSelect(id, r, attr="data-rate", label="Your score"){
+  const kind = attr==="data-drate" ? "dr" : "r", v = r ? pt(r) : "";
+  return `<div class="ctrl"><span class="lbl">${label} <span class="muted">out of 100</span></span><div class="rate100">
+    <input type="range" min="1" max="100" step="1" value="${v||70}" class="${v?"":"unset"}" data-r100="${esc(id)}" data-skind="${kind}" aria-label="${label}, out of 100">
+    <input type="number" min="1" max="100" step="1" inputmode="numeric" value="${v}" placeholder="–" data-r100n="${esc(id)}" data-skind="${kind}" aria-label="${label}, type a number">
+    ${v?`<button type="button" class="btn quiet sclear" data-rclear="${esc(id)}" data-skind="${kind}">Clear</button>`:""}</div></div>`;
+}
+// Save a score. The first time a finished book gets one, keep what Bookshelf predicted so it can show the miss.
+function setScore(id, kind, points){
+  const e = S.shelf[id] || {}, v = points ? Math.max(1, Math.min(100, Math.round(points))) : null;
+  const patch = {[kind]: v ? v/20 : null};
+  if(kind==="r" && v && !e.r && !e.pr && e.st==="read" && RATED.length>=5 && book(id)){ const f = fit(id); patch.pr = pt(f.pred); }
+  if(kind==="r" && !v){ patch.pr = null; patch.why = null; }
+  setEntry(id, patch);
 }
 function trackBox(b){
   const e = entry(b.id) || {}, s = e.st;
   const btn = (st,label) => `<button class="btn ghost" data-st="${st}" data-id="${b.id}" aria-pressed="${s===st}">${label}</button>`;
   let html = `<div class="actions">${btn("want","Want to read")}${btn("reading","Reading")}${btn("read","Read it")}${btn("dnf","Didn't finish")}${btn("passed","Not for me")}${s?`<button class="btn quiet" data-st="" data-id="${b.id}">Remove</button>`:""}</div>`;
-  if(s==="want") html += `<div class="actions"><button class="btn ghost" data-act="next" data-id="${b.id}" aria-pressed="${S.next===b.id}">${S.next===b.id?"Up next ✓":"Make it up next"}</button></div>`;
+  if(s==="want"){ const qi = queueIdx(b.id); html += `<div class="actions">${qi>=0?`<span class="pill next">Up next #${qi+1}</span>${qi>0?`<button class="btn ghost" data-act="qtop" data-id="${b.id}">Move to the top</button>`:""}<button class="btn quiet" data-act="qremove" data-id="${b.id}">Take out of Up Next</button>`:`<button class="btn ghost" data-act="qadd" data-id="${b.id}">Add to Up Next</button><button class="btn ghost" data-act="qtop" data-id="${b.id}">Read it next</button>`}</div>`; }
   if(s==="reading" && b.p) html += `<div class="track-row"><label class="ctrl"><span class="lbl">On page</span><input type="number" min="0" max="${b.p}" value="${e.page ?? Math.round((e.pct||0)*b.p/100)}" data-page="${b.id}" inputmode="numeric" aria-label="Page you're on"></label><div class="ctrl"><span class="lbl">Quick add</span><div class="actions">${[10,25,50].map(n=>`<button class="btn ghost" data-addp="${n}" data-id="${b.id}">+${n}</button>`).join("")}</div></div></div>`;
   if(s==="reading") html += `<div class="track-row"><label class="ctrl"><span class="lbl">Progress: <span id="pv-${b.id}">${e.pct||0}</span>%</span><input type="range" min="0" max="100" step="1" value="${e.pct||0}" data-pct="${b.id}" aria-label="Progress percent"></label><label class="ctrl"><span class="lbl">Started</span><input type="date" value="${e.start||""}" data-date="start" data-id="${b.id}"></label></div>`;
   if(s==="dnf") html += `<div class="track-row"><label class="ctrl"><span class="lbl">Stopped at: <span id="pv-${b.id}">${e.pct||0}</span>%</span><input type="range" min="0" max="100" step="1" value="${e.pct||0}" data-pct="${b.id}" aria-label="Where you stopped, percent"></label>${ratingSelect(b.id, e.dr, "data-drate", "Rating so far (optional)")}<label class="ctrl"><span class="lbl">Started</span><input type="date" value="${e.start||""}" data-date="start" data-id="${b.id}"></label><label class="ctrl"><span class="lbl">Stopped</span><input type="date" value="${e.stop||""}" data-date="stop" data-id="${b.id}"></label></div>
@@ -317,11 +411,12 @@ let scanT; new MutationObserver(()=>{ clearTimeout(scanT); scanT = setTimeout(sc
 
 function bookCard(b, opt={}){
   const key = (opt.ctx||"x")+":"+b.id, s = status(b.id);
-  const meta = [esc(b.a), b.p?`${fmt(b.p)} pages`:"", b.lane?esc(b.lane):"", (!s||s==="want")&&RATED.length?`predicted ${fmt1(fit(b.id).pred)}★${fit(b.id).conf==="low"?" (best guess)":""}`:"", opt.note?`<b>${esc(opt.note)}</b>`:""].filter(Boolean).join(" · ");
+  const meta = [esc(b.a), b.p?`${fmt(b.p)} pages`:"", b.lane?esc(b.lane):"", (!s||s==="want")&&RATED.length?`predicted ${pt(fit(b.id).pred)}${fit(b.id).conf==="low"?" (best guess)":""}`:"", opt.note?`<b>${esc(opt.note)}</b>`:""].filter(Boolean).join(" · ");
   let body = (b.desc||b.hook) ? `<p class="desc">${esc(b.desc||b.hook)}</p>` : `<p class="muted">From ${b.src==="goodreads"?"your Goodreads import":"Open Library"}. Not in the Bookshelf catalog yet.</p>`;
   body += trackBox(b);
   if(!s || s==="want" || s==="passed"){
     const f = fit(b.id);
+    if(opt.learning) body += `<p class="notice small"><b>Learning pick.</b> None of the books you've scored are much like this one, so Bookshelf can only guess. It's here on purpose: score it either way and future picks get sharper.</p>`;
     body += `<div><div class="eyebrow" style="margin-bottom:.35rem">Why it could work</div><ul class="why">${whyLines(b).map(l=>`<li>${esc(l)}</li>`).join("")}</ul></div>`;
     if(RATED.length) body += `<div class="near"><div class="eyebrow">Closest books you've read</div>${f.near.map(x=>`<div class="nearrow"><span>${esc(x.r.t)} <span class="muted">${starTxt(x.r.r)}</span></span><span class="bar"><i style="width:${Math.round(x.score*100)}%"></i></span><span class="muted small">${Math.round(x.score*100)}%</span></div>`).join("")}</div>`;
   }
@@ -332,8 +427,8 @@ function bookCard(b, opt={}){
 }
 function dotPlot(rows, ref){
   const min=1, max=5, x = v => ((v-min)/(max-min)*100).toFixed(2);
-  return `<div class="chart">${rows.map(r=>`<div class="dotrow"><span class="lab" title="${esc(r.label)}">${r.bold?`<b>${esc(r.label)}</b>`:esc(r.label)}</span><span class="dottrack"><span class="ref" style="left:${x(ref)}%"></span><span class="dot" style="left:${x(r.v)}%"></span></span><span class="val">${fmt1(r.v)}★ · ${r.n}</span></div>`).join("")}
-  <div class="axis" aria-hidden="true"><span></span><div>${[1,2,3,4,5].map(v=>`<span>${v}</span>`).join("")}</div><span>avg · books</span></div></div>`;
+  return `<div class="chart">${rows.map(r=>`<div class="dotrow"><span class="lab" title="${esc(r.label)}">${r.bold?`<b>${esc(r.label)}</b>`:esc(r.label)}</span><span class="dottrack"><span class="ref" style="left:${x(ref)}%"></span><span class="dot" style="left:${x(r.v)}%"></span></span><span class="val">${pt(r.v)} · ${r.n}</span></div>`).join("")}
+  <div class="axis" aria-hidden="true"><span></span><div>${[1,2,3,4,5].map(v=>`<span>${v*20}</span>`).join("")}</div><span>avg · books</span></div></div>`;
 }
 function hbars(rows, unit=""){
   const max = Math.max(...rows.map(r=>r.v), 1);
@@ -364,7 +459,7 @@ function renderOnboard(){
     <div class="actions"><button class="btn big" data-ob="next">Next</button><button class="btn quiet" data-ob="back">Back</button></div>`;
   if(OB.step===2){
     const favs = P.favorites.map(book).filter(Boolean);
-    h = `<div class="block"><div class="eyebrow">Step 2 of 4</div><h2>Pick a few books you loved.</h2><p class="lede">Three to five is ideal. They're saved as 5-star reads and anchor your recommendations. Or import your Goodreads library instead.</p></div>
+    h = `<div class="block"><div class="eyebrow">Step 2 of 4</div><h2>Pick a few books you loved.</h2><p class="lede">Three to five is ideal. They're saved with a score of 100 and anchor your recommendations. Or import your Goodreads library instead.</p></div>
     <input type="search" id="ob-q" placeholder="Search by title or author" value="${esc(OB.q)}" aria-label="Search books">
     <ul class="results" id="ob-results"></ul>
     ${favs.length?`<div class="block"><h3>Your picks</h3><div class="chips">${favs.map(b=>`<button class="chip" aria-pressed="true" data-obfav="${b.id}" title="Remove">${esc(b.t)} ✕</button>`).join("")}</div></div>`:""}
@@ -401,6 +496,21 @@ function renderObResults(){
 }
 
 /* ---------- Home ---------- */
+function queuePanel(nx){
+  const q = queue();
+  if(!q.length){
+    if(!nx) return `<div class="eyebrow">Up next</div><p class="muted small">Add some books to get a pick.</p>`;
+    return `<div class="eyebrow">Up next · ${nx.fromList?"best fit on your list":"top recommendation"}</div>
+      <div style="display:flex;gap:.8rem;align-items:flex-start">${coverEl(nx.b).replace('class="cover"','class="cover big"')}<div style="min-width:0"><div class="t">${esc(nx.b.t)}</div><div class="muted small">${esc(nx.b.a)}${nx.b.p?` · ${fmt(nx.b.p)} pages · ~${dd(daysFor(nx.b.p))}`:""}</div></div></div>
+      <div class="muted small">${RATED.length?`Predicted ${pt(fit(nx.b.id).pred)}. `:""}${esc(whyLines(nx.b)[0])}</div>
+      <div class="actions"><button class="btn" data-act="${status(nx.b.id)==="want"?"qadd":"qwantadd"}" data-id="${nx.b.id}">Add to Up Next</button><button class="btn quiet" data-act="open" data-id="${nx.b.id}">Details</button></div>
+      <p class="muted small">Up Next is your own ordered reading queue. Add books from any book's page.</p>`;
+  }
+  return `<div class="resultbar"><div class="eyebrow">Up next · ${q.length} in your queue</div><a class="small" href="#mybooks" data-act="qall">See all</a></div>
+    ${q.slice(0,3).map((id,i)=>{ const b = book(id); return `<div class="qrow">${coverEl(b)}<span class="qt"><b>${i+1}. ${esc(b.t)}</b><br><span class="muted small">${esc(b.a)}${b.p?` · ${fmt(b.p)} pages`:""}${RATED.length?` · predicted ${pt(fit(id).pred)}`:""}</span></span>
+      <span class="qacts">${i>0?`<button class="btn quiet" data-act="qup" data-id="${id}" aria-label="Move up">↑</button>`:""}${i<q.length-1?`<button class="btn quiet" data-act="qdown" data-id="${id}" aria-label="Move down">↓</button>`:""}<button class="btn quiet" data-act="qskip" data-id="${id}" title="Send to the back">Skip</button></span></div>`; }).join("")}
+    <div class="actions"><button class="btn ghost" data-st="reading" data-id="${q[0]}">Start ${esc(book(q[0]).t.length>22?book(q[0]).t.slice(0,20)+"…":book(q[0]).t)}</button></div>`;
+}
 function renderHome(){
   const P = S.profile, read = readBooks(), pages = read.reduce((a,b)=>a+(b.p||0),0);
   const year = new Date().getFullYear(), thisYear = read.filter(b=>b.fin && b.fin.startsWith(String(year))).length;
@@ -421,7 +531,7 @@ function renderHome(){
   <div class="kpis">
     <div class="kpi"><b>${read.length}</b><span>books read</span></div>
     <div class="kpi"><b>${fmt(pages)}</b><span>pages read</span></div>
-    <div class="kpi"><b>${RATED.length?fmt1(TP.raw)+"★":"–"}</b><span>average rating</span></div>
+    <div class="kpi"><b>${RATED.length?pt(TP.raw):"–"}</b><span>average rating</span></div>
     <div class="kpi"><b>${thisYear}</b><span>finished in ${year}</span></div>
     <div class="kpi"><b>${pagesPerDay().ppd}</b><span>pages a day${pagesPerDay().basis.startsWith("your")?"":" (estimate)"}</span></div>
     <div class="kpi"><b>${want}</b><span>on your list</span></div>
@@ -430,12 +540,7 @@ function renderHome(){
     <div class="panel feature"><div class="eyebrow">Reading now</div>
       ${reading.length?reading.map(b=>{ const e=entry(b.id); return `<div class="t">${esc(b.t)}</div><div class="muted small">${esc(b.a)}${b.p?` · ${fmt(Math.round(b.p*(e.pct||0)/100))} of ${fmt(b.p)} pages`:""}</div><div class="progress"><i style="width:${e.pct||0}%"></i></div><div class="actions">${b.p?[10,25,50].map(n=>`<button class="btn ghost" data-addp="${n}" data-id="${b.id}">+${n} pages</button>`).join(""):""}<button class="btn quiet" data-act="open" data-id="${b.id}">More</button></div>`; }).join("<hr style='border:0;border-top:1px solid var(--rule);width:100%'>"):`<p class="muted small">Nothing yet. Open any book and tap <b>Reading</b>.</p>`}
     </div>
-    <div class="panel feature"><div class="eyebrow">${nx?(nx.auto?(nx.fromList?"Up next · best fit on your list":"Up next · top recommendation"):"Up next · your pick"):"Up next"}</div>
-      ${nx?`<div style="display:flex;gap:.8rem;align-items:flex-start">${coverEl(nx.b).replace('class="cover"','class="cover big"')}<div style="min-width:0"><div class="t">${esc(nx.b.t)}</div><div class="muted small">${esc(nx.b.a)}${nx.b.p?` · ${fmt(nx.b.p)} pages · ~${dd(daysFor(nx.b.p))}`:""}</div></div></div>
-      <div class="progress" title="Fit ${fit(nx.b.id).fit}"><i style="width:${fit(nx.b.id).fit}%"></i></div>
-      <div class="muted small">Fit ${fit(nx.b.id).fit}. ${esc(whyLines(nx.b)[0])}</div>
-      <div class="actions"><button class="btn ghost" data-act="open" data-id="${nx.b.id}">See details</button></div>`:`<p class="muted small">Add some books to get a pick.</p>`}
-    </div>
+    <div class="panel feature">${queuePanel(nx)}</div>
     <div class="panel feature"><div class="eyebrow">Add to your shelf</div>
       <p class="small">Log what you've read, what you're reading and what you want to read. Rating books you've finished is what makes recommendations good.</p>
       <div class="actions"><button class="btn" data-act="addbook">Add a book</button><a class="btn ghost" href="#profile">Import Goodreads</a></div>
@@ -450,7 +555,7 @@ function renderHome(){
     <ul class="books">${series.map(x=>bookCard(x.b,{ctx:"ser", note:x.gap?`${x.name} #${x.k}`:`${x.name} #${x.k}, after ${x.after.t}`})).join("")}</ul></div>`:""}
   ${read.length?`<div class="block"><h2>Your shelf</h2><p class="muted small">Spine width is book length. The bolder the color, the higher your rating.</p>
     <div class="shelf">${shelf.map((b,i)=>`<button class="spine ${rCls(b.r)}" style="flex:${b.p||300} 1 0;height:${80+((i*37)%21)}%" data-act="open" data-id="${b.id}" title="${esc(b.t)}${b.r?", "+starTxt(b.r):""}"><span>${esc(b.t)}</span></button>`).join("")}</div>
-    <div class="legend"><span><i class="r5"></i>5 stars</span><span><i class="r4"></i>4 to 4.5</span><span><i class="r3"></i>3 to 3.5</span><span><i class="r2"></i>Under 3</span><span><i class="r0"></i>Not rated</span></div></div>`:""}
+    <div class="legend"><span><i class="r5"></i>90 and up</span><span><i class="r4"></i>80–89</span><span><i class="r3"></i>60–79</span><span><i class="r2"></i>Under 60</span><span><i class="r0"></i>Not rated</span></div></div>`:""}
   <div class="grid2">
     <div class="block"><h2>Top picks for you</h2><p class="muted small">${PREFS.lanes.length?`In your genres: ${PREFS.lanes.join(", ")}.`:"Across every genre."} Open one to see why.</p>
       <ul class="books">${top.map((b,i)=>bookCard(b,{ctx:"home",rank:i+1})).join("")}</ul><p><a href="#discover">Explore all recommendations</a></p></div>
@@ -461,22 +566,22 @@ function insights(){
   const out=[], avg=a=>a.reduce((s,b)=>s+b.r,0)/a.length;
   const withP = RATED.filter(b=>b.p);
   const hi = withP.filter(b=>b.r>=4.5), lo = withP.filter(b=>b.r<4.5);
-  if(hi.length && lo.length) out.push(`Your favorite books (4.5★ and up) average <b>${fmt(hi.reduce((a,b)=>a+b.p,0)/hi.length)} pages</b>. The rest average ${fmt(lo.reduce((a,b)=>a+b.p,0)/lo.length)}.`);
+  if(hi.length && lo.length) out.push(`Your favorite books (90 and up) average <b>${fmt(hi.reduce((a,b)=>a+b.p,0)/hi.length)} pages</b>. The rest average ${fmt(lo.reduce((a,b)=>a+b.p,0)/lo.length)}.`);
   const lanes = groupAvg(RATED,b=>b.lane).filter(x=>x.n>=2).sort((a,b)=>b.v-a.v);
-  if(lanes.length>=2) out.push(`Highest-rated genre: <b>${esc(lanes[0].label)}</b> at ${fmt1(lanes[0].v)}★ (${lanes[0].n} books). Lowest: ${esc(lanes[lanes.length-1].label)} at ${fmt1(lanes[lanes.length-1].v)}★.`);
+  if(lanes.length>=2) out.push(`Highest-rated genre: <b>${esc(lanes[0].label)}</b> at ${pt(lanes[0].v)} (${lanes[0].n} books). Lowest: ${esc(lanes[lanes.length-1].label)} at ${pt(lanes[lanes.length-1].v)}.`);
   const fp = RATED.filter(b=>povClass(b)==="first"), tp = RATED.filter(b=>povClass(b)==="third");
-  if(fp.length>=2 && tp.length>=2) out.push(`First-person books average <b>${fmt1(avg(fp))}★</b> vs ${fmt1(avg(tp))}★ for third person.`);
+  if(fp.length>=2 && tp.length>=2) out.push(`First-person books average <b>${pt(avg(fp))}</b> vs ${pt(avg(tp))} for third person.`);
   const fast = RATED.filter(b=>b.pace===3), slow = RATED.filter(b=>b.pace&&b.pace<3);
-  if(fast.length>=2 && slow.length>=2) out.push(`Fast-paced books average <b>${fmt1(avg(fast))}★</b> vs ${fmt1(avg(slow))}★ for steadier ones.`);
+  if(fast.length>=2 && slow.length>=2) out.push(`Fast-paced books average <b>${pt(avg(fast))}</b> vs ${pt(avg(slow))} for steadier ones.`);
   const tags = Object.entries(TP.aff).filter(([,v])=>v.n>=2).sort((a,b)=>b[1].avg-a[1].avg||b[1].n-a[1].n);
-  if(tags.length) out.push(`Best-rated theme: <b>${esc(TAGS[tags[0][0]])}</b>, ${fmt1(tags[0][1].avg)}★ across ${tags[0][1].n} books.`);
+  if(tags.length) out.push(`Best-rated theme: <b>${esc(TAGS[tags[0][0]])}</b>, ${pt(tags[0][1].avg)} across ${tags[0][1].n} books.`);
   const auth={}; readBooks().forEach(b=>auth[b.a]=(auth[b.a]||0)+1); const rep=Object.entries(auth).filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]).slice(0,3);
   if(rep.length) out.push(`Most-read author${rep.length>1?"s":""}: ${rep.map(([a,n])=>`${esc(a)} (${n})`).join(", ")}.`);
   return out;
 }
 
 /* ---------- "Because you loved…" rows ---------- */
-function tile(b, note){ const f = fit(b.id); return `<button class="tile" data-act="open" data-id="${b.id}" title="${esc(b.t)}">${coverEl(b).replace('class="cover"','class="cover tcv"')}<span class="tt">${esc(b.t)}</span><span class="ta">${esc(b.a)}</span><span class="tf">${(()=>{ const e = entry(b.id)||{}; return e.st==="read" ? (e.r?starTxt(e.r):"Read") : e.st==="reading" ? `${e.pct||0}% read` : e.st==="dnf" ? "Didn't finish" : `${e.st==="want"?"On your list · ":""}${f.fit} fit`; })()}</span></button>`; }
+function tile(b, note){ const f = fit(b.id); return `<button class="tile" data-act="open" data-id="${b.id}" title="${esc(b.t)}">${coverEl(b).replace('class="cover"','class="cover tcv"')}<span class="tt">${esc(b.t)}</span><span class="ta">${esc(b.a)}</span><span class="tf">${(()=>{ const e = entry(b.id)||{}; return e.st==="read" ? (e.r?starTxt(e.r):"Read") : e.st==="reading" ? `${e.pct||0}% read` : e.st==="dnf" ? "Didn't finish" : `${e.st==="want"?(queueIdx(b.id)>=0?`Up next #${queueIdx(b.id)+1} · `:"On your list · "):""}${RATED.length?`predicted ${pt(f.pred)}`:""}`; })()}</span></button>`; }
 function becauseRows(exclude){
   if(RATED.length<3) return [];
   const used = new Set(exclude), rows = [];
@@ -560,7 +665,7 @@ function renderYear(){
   <div class="kpis">
     <div class="kpi"><b>${books.length}</b><span>books finished${g?` of ${g}`:""}</span></div>
     <div class="kpi"><b>${fmt(pages)}</b><span>pages</span></div>
-    <div class="kpi"><b>${avg?fmt1(avg)+"★":"–"}</b><span>average rating</span></div>
+    <div class="kpi"><b>${avg?pt(avg):"–"}</b><span>average rating</span></div>
     <div class="kpi"><b>${fmt(pages/ (y===thisY ? Math.max(1,(Date.now()-new Date(y,0,1))/864e5) : 365))}</b><span>pages a day</span></div>
     <div class="kpi"><b>${prev.length?(books.length-prev.length>=0?"+":"")+(books.length-prev.length):"–"}</b><span>vs. ${y-1}</span></div>
     <div class="kpi"><b>${lanes[0]?esc(lanes[0].label):"–"}</b><span>top genre</span></div>
@@ -650,7 +755,7 @@ function wrappedSlides(st){
     ${st.months[st.bm]>1?`<div class="wrec"><b>${mname}</b><span>Your biggest month: ${st.months[st.bm]} books</span></div>`:""}
     ${st.longest?`<div class="wrec"><b>${fmt(st.longest.p)} pages</b><span>Longest: ${esc(st.longest.t)}</span></div>`:""}
     ${st.fastest?`<div class="wrec"><b>${fmt(st.fastest.b.p/st.fastest.d)} a day</b><span>Fastest: ${esc(st.fastest.b.t)}, done in ${st.fastest.d} day${st.fastest.d===1?"":"s"}</span></div>`:""}
-    ${st.avg?`<div class="wrec"><b>${fmt1(st.avg)}★</b><span>Your average rating</span></div>`:""}`});
+    ${st.avg?`<div class="wrec"><b>${pt(st.avg)}</b><span>Your average rating</span></div>`:""}`});
   if(st.low || st.dnf) S2.push({bg:"g3", html:`<p class="wk">Not every book was a winner</p>${st.low?`<h1 class="wmid">${esc(st.low.t)}</h1><p class="ws">${starTxt(st.low.r)}. We don't have to talk about it.</p>`:""}${st.dnf?`<p class="ws">And you set aside ${st.dnf} book${st.dnf===1?"":"s"} without finishing. Life's short.</p>`:""}`});
   S2.push({bg:"g9", summary:true, html:summaryCard(st)});
   return S2;
@@ -658,7 +763,7 @@ function wrappedSlides(st){
 function summaryCard(st){
   const n = st.books.length;
   return `<div class="wsum"><div class="wsum-h"><span>${esc(S.profile.name||"My")} ${S.profile.name?"·":""} ${st.y} in books</span></div>
-    <div class="wsum-g"><div><b>${n}</b><span>books</span></div><div><b>${fmt(st.pages)}</b><span>pages</span></div><div><b>${st.avg?fmt1(st.avg)+"★":"–"}</b><span>avg rating</span></div><div><b>${st.lanes[0]?esc(st.lanes[0][0]):"–"}</b><span>top genre</span></div></div>
+    <div class="wsum-g"><div><b>${n}</b><span>books</span></div><div><b>${fmt(st.pages)}</b><span>pages</span></div><div><b>${st.avg?pt(st.avg):"–"}</b><span>avg rating</span></div><div><b>${st.lanes[0]?esc(st.lanes[0][0]):"–"}</b><span>top genre</span></div></div>
     ${st.persona&&PERSONAS[st.persona]?`<p class="wsum-p">${PERSONAS[st.persona][0]}</p>`:""}
     ${st.top.length?`<ol class="wlist">${st.top.slice(0,5).map((b,i)=>`<li><span><i>${i+1}</i>${esc(b.t)}</span><b>${starTxt(b.r)}</b></li>`).join("")}</ol>`:""}
     </div><div class="actions wact"><button class="btn" data-act="wsave">Save as image</button>${navigator.share?`<button class="btn ghost wghost" data-act="wshare">Share</button>`:""}<button class="btn ghost wghost" data-act="wreplay">Replay</button><button class="btn ghost wghost" data-act="wclose">Close</button></div>`;
@@ -693,7 +798,7 @@ async function wrappedImage(){
   const serif = '"Young Serif", Georgia, serif', sans = 'Figtree, system-ui, sans-serif';
   x.fillStyle = "#F6F8F4"; x.font = `600 44px ${sans}`; x.fillText(`${S.profile.name?S.profile.name+"'s":"My"} ${st.y} in books`.toUpperCase(), 90, 170);
   x.font = `140px ${serif}`; x.fillText(`${st.books.length} books`, 90, 360);
-  x.font = `600 54px ${sans}`; x.fillStyle = "#E0EDE6"; x.fillText(`${fmt(st.pages)} pages${st.avg?`  ·  ${fmt1(st.avg)}★ average`:""}`, 90, 450);
+  x.font = `600 54px ${sans}`; x.fillStyle = "#E0EDE6"; x.fillText(`${fmt(st.pages)} pages${st.avg?`  ·  ${pt(st.avg)} average`:""}`, 90, 450);
   let yy = 600;
   if(st.persona && PERSONAS[st.persona]){ x.fillStyle = "#F2C76E"; x.font = `600 40px ${sans}`; x.fillText("READING PERSONALITY", 90, yy); x.fillStyle = "#F6F8F4"; x.font = `84px ${serif}`; x.fillText(PERSONAS[st.persona][0], 90, yy+100); yy += 220; }
   if(st.lanes[0]){ x.fillStyle = "#F2C76E"; x.font = `600 40px ${sans}`; x.fillText("TOP GENRE", 90, yy); x.fillStyle = "#F6F8F4"; x.font = `84px ${serif}`; x.fillText(st.lanes[0][0], 90, yy+100); yy += 220; }
@@ -711,7 +816,9 @@ async function saveWrapped(share){
 }
 
 /* ---------- Discover ---------- */
-const FS = Object.assign({mode:"fit", like:null, len:"any", lanes:null, series:"any", pace:"any", must:[], any:[], not:[], hooksMin:0, award:false, all:false, preset:"best"}, (()=>{ try{ return JSON.parse(localStorage.getItem("bookshelf-find"))||{}; }catch(e){ return {}; } })());
+const FS = Object.assign({mode:"fit", like:null, len:"any", lanes:null, series:"any", pace:"any", must:[], any:[], not:[], hooksMin:0, award:false, all:false, preset:"best", moods:[], conf:"any"}, (()=>{ try{ return JSON.parse(localStorage.getItem("bookshelf-find"))||{}; }catch(e){ return {}; } })());
+if(!Array.isArray(FS.moods)) FS.moods = [];
+if(String(FS.preset||"").startsWith("m-")){ FS.moods = [FS.preset]; Object.assign(FS, {preset:"", len:"any", pace:"any", must:[], any:[], not:[]}); }
 function presets(){
   const favs = PREFS.favorites.map(book).filter(Boolean).slice(0,3);
   return [
@@ -737,11 +844,22 @@ const MOODS = [
   ["m-laugh","Make me laugh",{must:["funny"], not:["dark"]}],
   ["m-tears","Make me cry",{must:["emotional"]}]
 ];
-function applyPreset(key){
-  const p = presets().concat(MOODS).find(x=>x[0]===key); if(!p) return; const v = p[2], mood = key.startsWith("m-");
-  Object.assign(FS, {preset:key, mode:v.mode||"fit", like:v.like||FS.like, len:v.len||"any", pace:v.pace||"any", must:[...(v.must||[])], any:[...(v.any||[])], not:[...(v.not||[])], hooksMin:v.hooksMin||0, series:"any", award:!!v.award, all:false});
-  FS.lanes = mood || v.lanes==="all" ? [...LANES] : v.lanes==="off" ? LANES.filter(l=>PREFS.lanes.length && !PREFS.lanes.includes(l)) : null;
+// Moods stack: pick two or more and a book has to fit all of them.
+const moodOK = b => FS.moods.every(k=>{ const m = (MOODS.find(x=>x[0]===k)||[])[2]; if(!m) return true;
+  return inLen(b.p, m.len||"any") && (!m.pace || String(b.pace)===m.pace) && (m.must||[]).every(t=>b.tags.includes(t)) && (!(m.any||[]).length || m.any.some(t=>b.tags.includes(t))) && !(m.not||[]).some(t=>b.tags.includes(t)); });
+function toggleMood(k){
+  const had = FS.moods.length; toggleIn(FS.moods, k);
+  if(!had && FS.moods.length) FS.lanes = [...LANES];          // moods look across every genre
+  if(had && !FS.moods.length && FS.preset==="best") FS.lanes = null;
 }
+function applyPreset(key){
+  const p = presets().find(x=>x[0]===key); if(!p) return; const v = p[2], mood = false;
+  if(key==="best") FS.moods = [];
+  Object.assign(FS, {preset:key, mode:v.mode||"fit", like:v.like||FS.like, len:v.len||"any", pace:v.pace||"any", must:[...(v.must||[])], any:[...(v.any||[])], not:[...(v.not||[])], hooksMin:v.hooksMin||0, series:"any", award:!!v.award, all:false});
+  FS.lanes = FS.moods.length || v.lanes==="all" ? [...LANES] : v.lanes==="off" ? LANES.filter(l=>PREFS.lanes.length && !PREFS.lanes.includes(l)) : null;
+}
+// Confidence: "sure" keeps picks with lots of close matches among your scores; "long" keeps the best guesses.
+const confOK = b => { if(FS.conf==="any" || RATED.length<5) return true; const c = fit(b.id).conf; return FS.conf==="sure" ? c!=="low" : c==="low"; };
 const fLanes = () => FS.lanes || (PREFS.lanes.length ? PREFS.lanes : [...LANES]);
 function findResults(){
   const like = FS.mode==="like" && FS.like ? book(FS.like) : null, lanes = fLanes();
@@ -749,19 +867,26 @@ function findResults(){
     (!b.lane || lanes.includes(b.lane)) && inLen(b.p, FS.len) && (FS.pace==="any" || String(b.pace)===FS.pace) &&
     (FS.series==="any" || (FS.series==="standalone" ? (!b.series || /stands alone/.test(b.series)) : (b.series && !/stands alone/.test(b.series)))) &&
     FS.must.every(t=>b.tags.includes(t)) && (!FS.any.length || FS.any.some(t=>b.tags.includes(t))) && !FS.not.some(t=>b.tags.includes(t)) &&
-    fit(b.id).hooks.length>=FS.hooksMin && (!FS.award || b.aw) && (status(b.id)==="want" || !seriesBlocked(b)));
+    fit(b.id).hooks.length>=FS.hooksMin && (!FS.award || b.aw) && (status(b.id)==="want" || !seriesBlocked(b)) &&
+    moodOK(b) && confOK(b));
   list = list.map(b=>{ const f=fit(b.id); const sim = like ? similarity(b, like) : 0; return {b, key: like ? sim*0.7+(f.fit/100)*0.3 : f.score, sim}; });
   list.sort((a,c)=>c.key-a.key);
-  return diversify(list, x=>x.b);
+  list = diversify(list, x=>x.b);
+  // A learning pick: about one in ten, a deliberate long shot the model knows little about, still predicted to be decent.
+  if(FS.mode==="fit" && FS.conf!=="sure" && RATED.length>=8 && list.length>14){
+    const lp = list.slice(12).find(x=>fit(x.b.id).conf==="low" && fit(x.b.id).pred >= (TP.raw||4) - 0.15 && status(x.b.id)!=="want");
+    if(lp){ list = list.filter(x=>x!==lp); list.splice(9, 0, {...lp, learning:true}); }
+  }
+  return list;
 }
 function renderDiscoverControls(){
   const tagOpts = ["narrator","catmouse","twists","underdog","mystery","spy","time","heist","war","academy","worldbuild","science","funny","emotional","epic","truestory","sports","space"];
   const readOpts = readBooks().sort((a,b)=>(b.r||0)-(a.r||0));
   $("#v-discover").innerHTML = `
   <div class="block"><div class="eyebrow">Discover</div><h2>What are you in the mood for?</h2>
-    <p class="lede">Ranked by fit: how you rated the books most like each one, plus a boost for what you said hooks you. ${RATED.length<5?"Rate more of what you've read and this gets sharper.":""}</p></div>
+    <p class="lede">Ranked by the score you'd likely give each one, out of 100: how you scored the books most like it, plus a boost for what you said hooks you. ${RATED.length<5?"Rate more of what you've read and this gets sharper.":""}</p></div>
   <div class="panel controls">
-    <div class="ctrl"><span class="lbl">Moods</span><div class="chips">${MOODS.map(([k,l])=>`<button class="chip" data-preset="${k}" aria-pressed="${FS.preset===k}">${esc(l)}</button>`).join("")}</div></div>
+    <div class="ctrl"><span class="lbl">Moods <span class="muted">· pick one or combine a few</span></span><div class="chips">${MOODS.map(([k,l])=>`<button class="chip" data-mood="${k}" aria-pressed="${FS.moods.includes(k)}">${esc(l)}</button>`).join("")}${FS.moods.length?`<button class="chip quietchip" data-mood="__clear">Clear moods</button>`:""}</div></div>
     <div class="ctrl"><span class="lbl">Start from</span><div class="chips">${presets().map(([k,l])=>`<button class="chip" data-preset="${k}" aria-pressed="${FS.preset===k}">${esc(l)}</button>`).join("")}</div></div>
     ${readOpts.length?`<div class="ctrl"><span class="lbl">Rank by</span><div class="chips"><button class="chip" data-fmode="fit" aria-pressed="${FS.mode==="fit"}">Best fit for you</button><button class="chip" data-fmode="like" aria-pressed="${FS.mode==="like"}">Most like a book you've read</button>
       <select id="f-like" aria-label="Book to compare against" style="width:auto;min-width:12rem"${FS.mode==="like"?"":" hidden"}>${readOpts.map(b=>`<option value="${b.id}"${FS.like===b.id?" selected":""}>${esc(b.t)}${b.r?` (${starTxt(b.r)})`:""}</option>`).join("")}</select></div></div>`:""}
@@ -770,6 +895,7 @@ function renderDiscoverControls(){
       <label class="ctrl"><span class="lbl">Length</span><select id="f-len">${Object.entries(LENF).map(([k,v])=>`<option value="${k}"${FS.len===k?" selected":""}>${v[0]}</option>`).join("")}</select></label>
       <label class="ctrl"><span class="lbl">Pace</span><select id="f-pace"><option value="any">Any pace</option><option value="3"${FS.pace==="3"?" selected":""}>Fast</option><option value="2"${FS.pace==="2"?" selected":""}>Steady</option><option value="1"${FS.pace==="1"?" selected":""}>Slow burn</option></select></label>
       <label class="ctrl"><span class="lbl">Series</span><select id="f-series"><option value="any">Either</option><option value="standalone"${FS.series==="standalone"?" selected":""}>Standalone</option><option value="series"${FS.series==="series"?" selected":""}>Start a series</option></select></label>
+      <label class="ctrl"><span class="lbl">Confidence</span><select id="f-conf"><option value="any">All picks</option><option value="sure"${FS.conf==="sure"?" selected":""}>Confident picks only</option><option value="long"${FS.conf==="long"?" selected":""}>Long shots only</option></select></label>
       <label class="ctrl"><span class="lbl">Your hooks</span><select id="f-hooks"><option value="0">Any</option><option value="1"${FS.hooksMin===1?" selected":""}>At least 1</option><option value="2"${FS.hooksMin===2?" selected":""}>At least 2</option><option value="3"${FS.hooksMin===3?" selected":""}>At least 3</option></select></label>
     </div>
     <div class="ctrl"><span class="lbl">Must include</span><div class="chips">${tagOpts.map(t=>`<button class="chip" data-fmust="${t}" aria-pressed="${FS.must.includes(t)}">${esc(TAGS[t])}</button>`).join("")}</div></div>
@@ -782,7 +908,8 @@ function renderDiscoverResults(){
   const list = findResults(), like = FS.mode==="like" && FS.like ? book(FS.like) : null, show = FS.all ? list : list.slice(0,12);
   const el = $("#f-results"); if(!el) return;
   el.innerHTML = `<div class="resultbar"><h3>${list.length} match${list.length===1?"":"es"}${like?` · ranked by similarity to ${esc(like.t)}`:""}</h3><button class="btn ghost" data-act="surprise"${list.length?"":" disabled"}>Surprise me</button></div>
-    ${list.length?`<ul class="books">${show.map((x,i)=>bookCard(x.b,{ctx:"disc",rank:i+1})).join("")}</ul>`:`<p class="empty">Nothing matches every filter. Try removing a “Must include” theme or widening the length.</p>`}
+    ${FS.conf!=="any" && RATED.length>=5?`<p class="muted small">${FS.conf==="sure"?"Showing picks with several close matches among books you've scored, so the prediction is well grounded.":"Showing long shots: books unlike anything you've scored. The prediction is a best guess, so these are where surprises live."}</p>`:""}
+    ${list.length?`<ul class="books">${show.map((x,i)=>bookCard(x.b,{ctx:"disc",rank:i+1, note:x.learning?"Learning pick":"", learning:x.learning})).join("")}</ul>`:`<p class="empty">Nothing matches every filter${FS.moods.length>1?", and these moods together may not overlap":""}. Try removing a mood or a “Must include” theme, or widening the length.</p>`}
     ${list.length>12?`<button class="btn ghost" data-act="findall">${FS.all?"Show top 12":"Show all "+list.length}</button>`:""}`;
 }
 
@@ -801,12 +928,14 @@ function renderMyBooks(){
   const sorts = {recent:(a,b)=>String(e(b.id).fin||e(b.id).stop||e(b.id).at||"").localeCompare(String(e(a.id).fin||e(a.id).at||"")), rating:(a,b)=>(e(b.id).r||0)-(e(a.id).r||0), fit:(a,b)=>fit(b.id).score-fit(a.id).score, title:(a,b)=>a.t.localeCompare(b.t), pages:(a,b)=>(a.p||0)-(b.p||0)};
   list.sort(sorts[MB.sort]||sorts.recent);
   const labels = {read:"Read",reading:"Reading",want:"Want to read",dnf:"Didn't finish",passed:"Not for me"};
-  const sortOpts = MB.tab==="read" ? [["recent","Recently finished"],["rating","Your rating"],["title","Title"],["pages","Shortest first"]] : [["recent","Recently added"],["fit","Best fit"],["title","Title"],["pages","Shortest first"]];
+  const sortOpts = MB.tab==="read" ? [["recent","Recently finished"],["rating","Your score"],["title","Title"],["pages","Shortest first"]] : [["recent","Recently added"],["fit","Best fit"],["title","Title"],["pages","Shortest first"]];
   if(!sortOpts.some(o=>o[0]===MB.sort)) MB.sort = sortOpts[0][0];
   $("#v-mybooks").innerHTML = `
   <div class="block"><div class="eyebrow">My books</div><h2>Your shelf</h2></div>
   <div class="resultbar"><div class="chips">${Object.keys(labels).map(k=>`<button class="chip" data-mbtab="${k}" aria-pressed="${MB.tab===k}">${labels[k]} (${groups[k].length})</button>`).join("")}</div>
     <div class="actions"><label class="ctrl" style="min-width:11rem"><span class="lbl">Sort</span><select id="mb-sort">${sortOpts.map(([v,l])=>`<option value="${v}"${MB.sort===v?" selected":""}>${l}</option>`).join("")}</select></label><label class="ctrl" style="min-width:9rem"><span class="lbl">Format</span><select id="mb-fmt"><option value="any">Any format</option>${Object.entries(FORMATS).map(([k,l])=>`<option value="${k}"${MB.fmt===k?" selected":""}>${l}</option>`).join("")}</select></label><button class="btn" data-act="addbook">Add a book</button></div></div>
+  ${MB.tab==="want" && queue().length?`<div class="panel block" id="mb-queue"><div class="resultbar"><h3>Up Next</h3><span class="muted small">${queue().length} in order. Use the arrows to reorder; Skip sends one to the back.</span></div>
+    ${queue().map((id,i,q)=>{ const b = book(id); return `<div class="qrow">${coverEl(b)}<span class="qt"><b>${i+1}. <a href="#book=${encodeURIComponent(id)}">${esc(b.t)}</a></b><br><span class="muted small">${esc(b.a)}${b.p?` · ${fmt(b.p)} pages`:""}${RATED.length?` · predicted ${pt(fit(id).pred)}`:""}</span></span><span class="qacts">${i>0?`<button class="btn quiet" data-act="qup" data-id="${id}" aria-label="Move up">↑</button>`:""}${i<q.length-1?`<button class="btn quiet" data-act="qdown" data-id="${id}" aria-label="Move down">↓</button>`:""}<button class="btn quiet" data-act="qremove" data-id="${id}" aria-label="Take out of Up Next">✕</button></span></div>`; }).join("")}</div>`:""}
   ${MB.onlySparse?`<p class="notice">Showing books that need quick details. <a href="#mybooks" data-act="allbooks">Show all</a></p>`:""}
   <div class="resultbar"><span class="muted small">${list.length} book${list.length===1?"":"s"}</span>${viewToggle()}</div>
   ${list.length?(UI.grid?`<div class="grid-covers">${list.map(b=>tile(b)).join("")}</div>`:`<ul class="books">${list.map(b=>bookCard(b,{ctx:"mb"})).join("")}</ul>`):`<p class="empty">${MB.tab==="read"?"Books you finish go here. Tap “Add a book” to log ones you've already read.":MB.tab==="want"?"Your to-read list is empty. Add books from Discover or Browse.":MB.tab==="reading"?"Nothing in progress.":MB.tab==="dnf"?"Books you stop partway go here, with where you stopped. Open a book and tap “Didn't finish”.":"Books you pass on go here and stop showing up in recommendations."}</p>`}`;
@@ -869,7 +998,7 @@ function renderBrowseResults(){
   const n = ["len","pace","talk","pov","era","series"].filter(k=>BS[k]!=="any").length + BS.lanes.length + BS.tags.length + (BS.award?1:0) + (BS.hideShelf?1:0);
   const a = $("#b-active"); if(a) a.textContent = n ? `· ${n} active` : "";
   const el = $("#b-results"); if(!el) return;
-  el.innerHTML = `<div class="resultbar"><h3>${fmt(list.length)} book${list.length===1?"":"s"}</h3><span class="muted small">Fit is your predicted rating on a 0–100 scale: 60 ≈ 4★, 80 ≈ 4.5★.</span></div>
+  el.innerHTML = `<div class="resultbar"><h3>${fmt(list.length)} book${list.length===1?"":"s"}</h3><span class="muted small">Each number is the score you'd likely give it, out of 100.</span></div>
     <div class="resultbar"><span></span>${viewToggle()}</div>
     ${list.length?(UI.grid?`<div class="grid-covers">${list.slice(0,BS.limit).map(b=>tile(b)).join("")}</div>`:`<ul class="books">${list.slice(0,BS.limit).map(b=>bookCard(b,{ctx:"br"})).join("")}</ul>`):`<p class="empty">No books match. <button class="btn ghost" data-act="bclear">Clear filters</button></p>`}
     ${list.length>BS.limit?`<button class="btn ghost" data-act="bmore">Show more (${fmt(list.length-BS.limit)} left)</button>`:""}`;
@@ -883,7 +1012,7 @@ function scatter(){
   const maxP = Math.max(600, Math.ceil(Math.max(...pts.map(b=>b.p))/250)*250);
   const x = p => m.l + p/maxP*(W-m.l-m.r), y = r => m.t + (5.25-r)/(5.25-0.25)*(H-m.t-m.b);
   let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Pages against your rating">`;
-  [1,2,3,4,5].forEach(v=>{ s += `<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end" font-size="12">${v}★</text>`; });
+  [1,2,3,4,5].forEach(v=>{ s += `<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end" font-size="12">${v*20}</text>`; });
   for(let v=250; v<=maxP; v+=250) s += `<text x="${x(v)}" y="${H-m.b+18}" text-anchor="middle" font-size="12">${v}</text>`;
   s += `<text x="${(W+m.l)/2}" y="${H-4}" text-anchor="middle" font-size="12">pages</text>`;
   pts.forEach(b=>{ s += `<circle cx="${x(b.p)}" cy="${y(b.r)}" r="6.5" fill="var(--accent)" stroke="var(--card)" stroke-width="2" data-tip="${esc(b.t)} · ${b.p} pages · ${starTxt(b.r)}" tabindex="0"/>`; });
@@ -892,17 +1021,16 @@ function scatter(){
 function renderTaste(){
   if(RATED.length<3){ $("#v-taste").innerHTML = `<div class="block"><div class="eyebrow">My taste</div><h2>Your patterns show up here</h2><p class="empty">Rate at least three books you've read. With ten or more, the charts get genuinely telling.</p><div class="actions"><button class="btn" data-act="addbook">Add a book you've read</button></div></div>`; return; }
   const ref = TP.raw;
-  const dist = [5,4.5,4,3.5,3,2.5,2,1.5,1,0.5].map(r=>({label:starTxt(r), v:RATED.filter(b=>b.r===r).length})).filter(x=>x.v);
+  const dist = [[90,101,"90–100"],[80,90,"80–89"],[70,80,"70–79"],[60,70,"60–69"],[0,60,"Under 60"]].map(([lo,hi,label])=>({label, v:RATED.filter(b=>pt(b.r)>=lo && pt(b.r)<hi).length}));
   const tagRows = Object.entries(TP.aff).filter(([,v])=>v.n>=2).sort((a,b)=>b[1].avg-a[1].avg||b[1].n-a[1].n).map(([t,v])=>({label:TAGS[t]||t, v:v.avg, n:v.n, bold:PREFS.hooks.includes(t)}));
   const months = []; const now = new Date(); for(let i=11;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1); months.push([d.toISOString().slice(0,7), d.toLocaleDateString("en-US",{month:"short",year:"2-digit"})]); }
   const read = readBooks();
   const perMonth = months.map(([k,l])=>({label:l, v:read.filter(b=>b.fin&&b.fin.startsWith(k)).length}));
   const dec = {}; read.forEach(b=>{ if(b.y){ const d=b.y<1900?"Before 1900":Math.floor(b.y/10)*10+"s"; dec[d]=(dec[d]||0)+1; } });
-  const loo = RATED.length>=6 ? RATED.map(r=>{ const others=RATED.filter(x=>x!==r); return Math.abs(fitFor(r, others, tasteProfile(others), PREFS).pred - r.r); }).reduce((a,b)=>a+b,0)/RATED.length : null;
   $("#v-taste").innerHTML = `
   <p><a class="btn ghost" href="#year">Your ${new Date().getFullYear()} in books</a></p>
   <div class="block"><div class="eyebrow">My taste</div><h2>What ${RATED.length} ratings say</h2>
-    <p class="lede">Each chart compares groups of books you've rated. The dashed line is your average of ${fmt1(ref)}★. The number of books sits beside every average, since small groups swing easily.</p></div>
+    <p class="lede">Each chart compares groups of books you've rated. The dashed line is your average of ${pt(ref)}. The number of books sits beside every average, since small groups swing easily.</p></div>
   <div class="grid2">
     <div class="panel block"><h3>How you rate</h3>${hbars(dist," books")}</div>
     <div class="panel block"><h3>Length vs. rating</h3><div id="t-scatter"></div></div>
@@ -917,15 +1045,40 @@ function renderTaste(){
     <div class="panel block"><h3>When they were published</h3>${hbars(Object.keys(dec).sort().map(d=>({label:d,v:dec[d]}))," books")}</div>
   </div>
   ${tagRows.length?`<div class="panel block"><h3>By theme</h3><p class="muted small">Themes in at least two of your rated books. Bold rows are the ones you said hook you.</p>${dotPlot(tagRows,ref)}</div>`:""}
+  ${accuracyPanel()}
+  ${dislikePanel()}
   ${heatmap()}
   ${tunedPanel()}
   <div class="panel block"><h3>How fit scores work</h3>
     <p>For each book, Bookshelf finds the books you've rated that are most like it (genre, themes, narration, pace, dialogue, length and era), averages your ratings of those with the closest counting most, and blends in how you rate each theme. Themes count by how rare they are: sharing "Heist or con" says more than sharing "Dark". Authors you've rated twice or more pull their other books toward how you rated them. Award winners get a small lift, mostly while you've rated only a few books. Books with the things you said hook you get a boost, and genres you didn't pick get a small penalty. Your favorites count extra. Once you've rated 15 books, the weights adjust to whatever best predicts your own ratings. Books you didn't finish or passed on count a little against books very like them (but never for having lots of dialogue).</p>
-    <p style="margin-top:.6rem">The fit score is just the predicted rating on a 0–100 scale: 40 ≈ 3.5★, 60 ≈ 4★, 80 ≈ 4.5★, 99 ≈ 5★.</p>
-    ${loo!==null?`<p class="muted" style="margin-top:.6rem">Tested on your own ratings (hiding each one and predicting it from the rest), it's off by about ${fmt1(loo)}★ on average. It gets sharper with every rating.</p>`:""}</div>`;
+    <p style="margin-top:.6rem">The number on each book is the score you'd likely give it, out of 100. Boosts and penalties are scaled to how spread out your own scores are. Traits you consistently score low (a theme, a length or a pace, never dialogue) count against similar books, and so do books you didn't finish or passed on. Books left on your list for six months, or skipped twice in Up Next, stop counting in a book's favor. From 8 scores on, Bookshelf checks itself against your real scores, corrects any steady lean, and learns how much more your recent scores should count than old ones.</p></div>`;
   scatter();
 }
 
+function accuracyPanel(){
+  if(RATED.length<8) return `<div class="panel block"><h3>How accurate are your predictions?</h3><p class="muted small">After 8 scores, Bookshelf tests itself against your real scores and shows how close it gets. ${8-RATED.length} to go.</p></div>`;
+  const C = S.calib; if(!C) return `<div class="panel block"><h3>How accurate are your predictions?</h3><p class="muted small">Checking…</p></div>`;
+  const maxV = 100, x = v => Math.max(0, Math.min(100, (v-40)/(maxV-40)*100)).toFixed(1);
+  const hlTxt = C.hl===null ? "Your scores count the same no matter how old they are; your taste looks steady." : C.hl<=2 ? `Your recent scores matter a lot more: one from ${C.hl} year${C.hl===1?"":"s"} ago counts half as much. Your taste seems to be moving.` : `Older scores fade slowly: one from ${C.hl} years ago counts half as much.`;
+  const c = C.cal, lean = c ? Math.round(c.shift*20) : 0;
+  return `<div class="panel block"><h3>How accurate are your predictions?</h3>
+    <p class="small">Usually within <b>${Math.round(C.mae)} points</b> of the score you actually gave${C.within10?`, and within 10 points ${Math.round(C.within10*100)}% of the time`:""}. Tested on your ${Math.min(C.n,120)} scores by hiding each one and predicting it from the rest.</p>
+    ${C.bands.length>1?`<div class="chart">${C.bands.map(b=>`<div class="dotrow"><span class="lab">Predicted ${esc(b.label)}</span><span class="dottrack"><span class="ref" style="left:${x(b.pred)}%" title="Average prediction"></span><span class="dot" style="left:${x(b.act)}%" title="What you actually gave"></span></span><span class="val">you gave ${Math.round(b.act)} · ${b.n}</span></div>`).join("")}
+      <div class="axis" aria-hidden="true"><span></span><div>${[40,55,70,85,100].map(v=>`<span>${v}</span>`).join("")}</div><span>avg · books</span></div></div>
+      <p class="muted small">Dashed line: the average prediction in each band. Dot: what you actually gave those books. The closer they sit, the better calibrated.</p>`:""}
+    <ul class="insights">
+      ${c?`<li>Correction applied: ${Math.abs(lean)>=1?`predictions ran about ${Math.abs(lean)} point${Math.abs(lean)===1?"":"s"} ${lean>0?"low":"high"}, so they're nudged ${lean>0?"up":"down"}`:"no steady lean"}${Math.abs(c.slope-1)>=0.05?`, and ${c.slope<1?"strong predictions were too confident, so the top and bottom are pulled in":"the spread was too narrow, so it's widened"}`:""}. That cut the average miss from ${fmt1(C.maeRaw)} to ${fmt1(C.mae)} points.</li>`:`<li>No correction needed: predictions don't lean high or low for you.</li>`}
+      <li>${hlTxt}</li></ul>
+    ${C.misses.length?`<h3 style="margin-top:.8rem">Biggest misses</h3><p class="muted small">When the model is way off, it's often missing something about the book. Open one to tell Bookshelf why.</p>
+      <ul class="insights">${C.misses.map(m=>{ const b = book(m.id); return b?`<li><a href="#book=${encodeURIComponent(m.id)}">${esc(b.t)}</a> <span class="muted">predicted ${m.p}, you gave ${m.r}</span></li>`:""; }).join("")}</ul>`:""}
+    <div class="actions"><a class="btn ghost" href="#compare">Which did you like more?</a><a class="btn ghost" href="#scores">Edit your scores</a></div></div>`;
+}
+function dislikePanel(){
+  const D = Object.entries(TP.dis||{}).filter(([,v])=>v.n>=2).sort((a,b)=>a[1].pen-b[1].pen).slice(0,6);
+  if(!D.length) return "";
+  return `<div class="panel block"><h3>What tends to miss for you</h3><p class="muted small">Traits you consistently score below your average. ${S.calib&&S.calib.dis?"Books with them are marked down a little, since that's shown to sharpen your predictions.":"For now they're only noted: testing on your scores, marking them down didn't make predictions more accurate yet. Bookshelf re-checks as you score more."} Dialogue level is never counted against a book.</p>
+    <ul class="insights">${D.map(([k,v])=>`<li><b>${esc(featName(k))}</b> <span class="muted">${v.avg?`average ${pt(v.avg)} across ${v.n} books`:""}, about ${Math.max(1,Math.round(-v.pen*20))} point${Math.round(-v.pen*20)===1?"":"s"} off</span></li>`).join("")}</ul></div>`;
+}
 function tunedPanel(){
   if(RATED.length<15) return `<div class="panel block"><h3>Tuned to you</h3><p class="muted small">After 15 ratings, Bookshelf tests which details (themes, genre, pace, dialogue, length, narration, era) best predict your own ratings and reweights them for you. ${15-RATED.length} to go.</p></div>`;
   const T = S.tuned; if(!T) return `<div class="panel block"><h3>Tuned to you</h3><p class="muted small">Working it out…</p></div>`;
@@ -933,7 +1086,7 @@ function tunedPanel(){
   if(!T.weights) return `<div class="panel block"><h3>Tuned to you</h3><p class="small">Tested on your ${T.n} ratings, the standard weights already predict you best, so nothing changed.</p></div>`;
   const rows = Object.keys(MODEL.weights).map(k=>{ const m = T.weights[k]/MODEL.weights[k]; return {k, m}; }).filter(x=>Math.abs(x.m-1)>0.01);
   const say = m => m===0 ? "ignored for you" : m<1 ? "counts half as much" : m>=3 ? "counts 3× as much" : "counts twice as much";
-  return `<div class="panel block"><h3>Tuned to you</h3><p class="small">Tested on your ${T.n} ratings (hiding each one and predicting it from the rest), these changes made predictions more accurate: off by ${fmt1(T.after)}★ on average instead of ${fmt1(T.before)}★.</p>
+  return `<div class="panel block"><h3>Tuned to you</h3><p class="small">Tested on your ${T.n} ratings (hiding each one and predicting it from the rest), these changes made predictions more accurate: off by ${fmt1(T.after*20)} points on average instead of ${fmt1(T.before*20)}.</p>
     <ul class="insights">${rows.map(x=>`<li><b>${names[x.k]}</b> ${say(x.m)}.</li>`).join("")}</ul><p class="muted small">It re-checks every time you rate 5 more books.</p></div>`;
 }
 
@@ -999,7 +1152,7 @@ function renderCleanup(){
   ${sec("Did you mean…?","These imported books look like catalog books under a slightly different title. Matching them gives you fit scores, covers and full details.", I.sugg, ([c,t])=>`<div class="crow">${coverEl(CATMAP[t])}<span class="ct2"><span class="muted small">You have</span> <b>${esc(S.custom[c].t)}</b> <span class="muted small">by ${esc(S.custom[c].a)}</span><br><span class="muted small">Catalog has</span> <b>${esc(CATMAP[t].t)}</b> <span class="muted small">by ${esc(CATMAP[t].a)}${CATMAP[t].y?`, ${CATMAP[t].y}`:""}</span></span><span class="cc"><button class="btn" data-act="sugyes" data-c="${esc(c)}">Same book</button><button class="btn quiet" data-act="sugno" data-c="${esc(c)}">Different</button></span></div>`)}
   ${(()=>{ const g = I.nodate.filter(b=>entry(b.id).gra); return g.length>=2 ? `<div class="notice">${g.length} of these have the date you added them on Goodreads. If that's roughly when you finished them, <button class="btn ghost" data-act="usegra">Use those dates</button> <span class="muted small">(you can still change any of them after)</span></div>` : ""; })()}
   ${sec("No finish date","Books only count toward your yearly goal, year in review and reading pace once they have a finish date. A rough guess is fine.", I.nodate, b=>row(b, `<input type="date" data-date="fin" data-id="${esc(b.id)}" aria-label="Finish date for ${esc(b.t)}"${entry(b.id).gra?` title="Added on Goodreads ${dateTxt(entry(b.id).gra)}"`:""}>${entry(b.id).gra?`<span class="muted small">Added on Goodreads ${dateTxt(entry(b.id).gra)}</span>`:""}`))}
-  ${sec("Not rated","Ratings are what recommendations learn from. Tap a star; tap again for a half.", I.norate, b=>row(b, ratingSelect(b.id, null, "data-rate", "Rating")))}
+  ${sec("Not rated","Scores are what recommendations learn from. Drag the slider or type a number out of 100.", I.norate, b=>row(b, ratingSelect(b.id, null, "data-rate", "Rating")))}
   ${sec("No format","Print, ebook or audiobook. Optional, but it feeds the format chart and your year in review.", I.nofmt, b=>row(b, `<div class="chips">${Object.entries(FORMATS).map(([k,l])=>`<button class="chip" data-fmt="${k}" data-id="${esc(b.id)}">${l}</button>`).join("")}</div>`))}
   ${I.sparse.length?`<div class="panel block"><div class="resultbar"><h3>Missing details</h3><span class="muted small">${I.sparse.length}</span></div><p class="muted small">Books from outside the catalog need a few quick details (genre, pace, themes) to count fully toward recommendations.</p><div class="actions"><button class="btn ghost" data-act="showsparse">Fill them in</button>${Object.values(S.custom).some(b=>!b.lane)?`<button class="btn ghost" data-act="olfill">Look up genres on Open Library</button>`:""}</div><p class="muted small" id="olfill-msg"></p></div>`:""}`;
 }
@@ -1012,6 +1165,20 @@ async function loadFriends(){
   if(FRIENDS_DATA) return FRIENDS_DATA;
   const out = []; for(const f of Object.values(S.friends)){ try{ const F = cleanFriend(await unpack(f.code)); if(F) out.push(F); }catch(e){} }
   return FRIENDS_DATA = out;
+}
+// After you score a book Bookshelf predicted badly, show the miss and ask why. A confirmed reason feeds the model.
+function missPanel(b, e){
+  if(!(e && e.st==="read" && e.r && e.pr)) return "";
+  const got = pt(e.r), diff = got - e.pr; if(Math.abs(diff) < 12) return "";
+  const lower = diff < 0;
+  const opts = feats(b).filter(k=>!(k.startsWith("len:") && !b.p)).slice(0,7);
+  if(e.why) return `<div class="panel block miss"><h3>Predicted ${e.pr}, you gave ${got}</h3><p class="small">You said the reason was ${e.why==="other"?"something else":`<b>${esc(featName(e.why).toLowerCase())}</b>`}. ${e.why==="other"?"":`Books with it now count a little ${lower?"lower":"higher"} for you.`} <button class="btn quiet" data-why="" data-id="${esc(b.id)}">Change</button></p></div>`;
+  const f = fit(b.id), near = (f.near||[]).find(x=>lower ? pt(x.r.r) > got+10 : pt(x.r.r) < got-10);
+  const guess = lower ? opts.find(k=>TP.aff[k] && TP.aff[k].avg < (TP.raw||4)) : opts.find(k=>TP.aff[k] && TP.aff[k].avg > (TP.raw||4));
+  return `<div class="panel block miss"><h3>Predicted ${e.pr}, you gave ${got}</h3>
+    <p class="small">${lower?"Bookshelf expected you to like this more.":"You liked this more than Bookshelf expected."} ${near?`Its closest match among your books was <b>${esc(near.r.t)}</b>, which you scored ${pt(near.r.r)}. `:""}${guess?`Best guess at why: <b>${esc(featName(guess).toLowerCase())}</b>.`:""}</p>
+    <p class="small">What made the difference? Tap one and Bookshelf will ${lower?"count it a little against":"give a little lift to"} books like it.</p>
+    <div class="chips">${opts.map(k=>`<button class="chip${k===guess?" sugg":""}" data-why="${esc(k)}" data-id="${esc(b.id)}">${esc(featName(k))}</button>`).join("")}<button class="chip" data-why="other" data-id="${esc(b.id)}">Something else</button></div></div>`;
 }
 async function renderBook(id){
   const b = book(id), el = $("#v-book");
@@ -1027,10 +1194,10 @@ async function renderBook(id){
       <h1>${esc(b.t)}</h1>
       <p class="lede" style="margin-top:0"><a href="#browse" data-act="author" data-a="${esc(b.a)}">${esc(b.a)}</a>${meta?` · ${esc(meta)}`:""}</p>
       ${(b.desc||b.hook)?`<p class="desc">${esc(b.desc||b.hook)}</p>`:""}
-      <div class="actions">${scoreBadge(b)}<span class="small">${s2==="read"?(e.r?`You rated it ${starTxt(e.r)}.`:"You've read it. Rate it below."):s2==="dnf"?`You stopped at ${e.pct||0}%.`:s2==="reading"?`You're ${e.pct||0}% through.`:RATED.length?`Predicted ${fmt1(f.pred)}★ for you${f.conf==="low"?" (best guess)":f.conf==="high"?" (confident)":""}.`:"Rate a few books and you'll see a prediction here."}</span>
+      <div class="actions">${scoreBadge(b)}<span class="small">${s2==="read"?(e.r?`You scored it ${starTxt(e.r)}.`:"You've read it. Score it below."):s2==="dnf"?`You stopped at ${e.pct||0}%.`:s2==="reading"?`You're ${e.pct||0}% through.`:RATED.length?`Predicted ${pt(f.pred)} for you${f.conf==="low"?" (best guess)":f.conf==="high"?" (confident)":""}.${percentile(f.pred)!==null&&percentile(f.pred)<=40?` About your top ${percentile(f.pred)}%.`:""}`:"Score a few books and you'll see a prediction here."}</span>
         <button class="btn ghost" data-act="sharebook" data-id="${esc(id)}">Share</button></div>
     </div></div>
-  ${trackBox(b)}${quickDetails(b)}
+  ${missPanel(b, e)}${trackBox(b)}${quickDetails(b)}
   ${(!s2||s2==="want"||s2==="passed")?`<div class="panel block"><h3>Why it could work</h3><ul class="why">${whyLines(b).map(l=>`<li>${esc(l)}</li>`).join("")}</ul>
     ${RATED.length?`<div class="near"><div class="eyebrow">Closest books you've read</div>${f.near.map(x=>`<div class="nearrow"><span>${esc(x.r.t)} <span class="muted">${starTxt(x.r.r)}</span></span><span class="bar"><i style="width:${Math.round(x.score*100)}%"></i></span><span class="muted small">${Math.round(x.score*100)}%</span></div>`).join("")}</div>`:""}</div>`:""}
   <div class="panel block"><h3>Details</h3>${statsGrid(b, e)}${b.tags.length?`<div>${b.tags.map(t=>TAGS[t]?`<button class="tag tagbtn${PREFS.hooks.includes(t)?" hook":""}" data-act="theme" data-t="${t}">${esc(TAGS[t])}</button>`:"").join("")}</div>`:""}</div>
@@ -1051,11 +1218,66 @@ function renderRate(){
   const done = QUICK.filter(id=>status(id)==="read" && entry(id).r).length;
   const btn = (id,v,l) => `<button class="btn ghost" data-qr="${v}" data-id="${id}">${l}</button>`;
   $("#v-rate").innerHTML = `<div class="block"><div class="eyebrow">Quick start</div><h2>Rate books you've already read</h2>
-    <p class="lede">Well-known books${lanes.length?", your genres first":""}. Tap how you felt, or "Haven't read" to skip. About ten ratings is enough to make your recommendations personal. You have ${RATED.length} rating${RATED.length===1?"":"s"} so far.</p></div>
+    <p class="lede">Well-known books${lanes.length?", your genres first":""}. Tap how you felt, or "Haven't read" to skip. You can fine-tune any score later (More → Edit your scores). About ten ratings is enough to make your recommendations personal. You have ${RATED.length} rating${RATED.length===1?"":"s"} so far.</p></div>
     ${RATED.length>=10?`<p class="notice">That's plenty to work with. <a href="#discover">See your recommendations</a>, or keep going.</p>`:""}
     ${left.length?`<ul class="results">${left.slice(0,15).map(b=>`<li><span style="display:flex;gap:.7rem;align-items:center;min-width:0">${coverEl(b)}<span><b>${esc(b.t)}</b><br><span class="muted small">${esc(b.a)} · ${esc(b.lane)}</span></span></span>
-      <span class="acts">${btn(b.id,5,"Loved it")}${btn(b.id,4,"Liked it")}${btn(b.id,3,"It was OK")}${btn(b.id,2,"Didn't like it")}<button class="btn quiet" data-qr="skip" data-id="${b.id}">Haven't read</button></span></li>`).join("")}</ul>`:`<p class="empty">You've been through the whole quick list${done?` and rated ${done}`:""}. Add more with “Add a book”.</p>`}
+      <span class="acts">${btn(b.id,5,"Loved it · 100")}${btn(b.id,4,"Liked it · 80")}${btn(b.id,3,"It was OK · 60")}${btn(b.id,2,"Didn't like it · 40")}<button class="btn quiet" data-qr="skip" data-id="${b.id}">Haven't read</button></span></li>`).join("")}</ul>`:`<p class="empty">You've been through the whole quick list${done?` and rated ${done}`:""}. Add more with “Add a book”.</p>`}
     <div class="actions"><a class="btn" href="#home">Done</a></div>`;
+}
+
+/* ---------- Which did you like more? ---------- */
+// Two books you scored close together. Pick the better one; if your scores disagree with your pick, both move a little.
+let CMP = null;
+const cmpKey = (a,b) => [a,b].sort().join("|");
+function pickPair(){
+  const R = RATED.filter(b=>book(b.id)), done = new Set(S.cmp), pairs = [];
+  for(let i=0;i<R.length;i++) for(let j=i+1;j<R.length;j++){ const d = Math.abs(pt(R[i].r)-pt(R[j].r)); if(d<=8 && !done.has(cmpKey(R[i].id,R[j].id))) pairs.push({a:R[i], b:R[j], d}); }
+  if(!pairs.length) return null;
+  pairs.sort((x,y)=>x.d-y.d); const top = pairs.slice(0, Math.min(25, pairs.length)); const p = top[Math.floor(Math.random()*top.length)];
+  return Math.random()<0.5 ? {a:p.a.id, b:p.b.id} : {a:p.b.id, b:p.a.id};
+}
+function cmpPick(side){
+  if(!CMP || !CMP.a) return;
+  const {a,b} = CMP; S.cmp.push(cmpKey(a,b)); S.cmp = S.cmp.slice(-400);
+  let msg = "Skipped.";
+  if(side==="a" || side==="b"){
+    const w = side==="a"?a:b, l = side==="a"?b:a, pw = pt(S.shelf[w].r), pl = pt(S.shelf[l].r);
+    if(pw<=pl){ const mv = Math.min(4, Math.ceil((pl-pw+2)/2)), nw = Math.min(100, pw+mv), nl = Math.max(1, pl-mv);
+      S.shelf[w].r = nw/20; S.shelf[l].r = nl/20; msg = `Updated: ${book(w).t} ${pw} → ${nw}, ${book(l).t} ${pl} → ${nl}.`; }
+    else msg = `That matches your scores (${pw} vs ${pl}). No change needed.`;
+  }
+  if(side==="tie") msg = "A tie. Scores left as they are.";
+  CMP = {msg, n:(CMP.n||0)+1}; save(); changed();
+}
+function renderCompare(){
+  const el = $("#v-compare");
+  if(RATED.length<4){ el.innerHTML = `<div class="block"><div class="eyebrow">Sharpen your scores</div><h2>Which did you like more?</h2><p class="empty">Score at least four books first.</p></div>`; return; }
+  if(!CMP || !CMP.a){ const p = pickPair(); CMP = p ? {...p, msg:CMP&&CMP.msg, n:CMP&&CMP.n||0} : {msg:CMP&&CMP.msg, none:true, n:CMP&&CMP.n||0}; }
+  const card = (id, side) => { const b = book(id); return `<button class="cmpcard" data-cmp="${side}">${coverEl(b).replace('class="cover"','class="cover big"')}<span><b>${esc(b.t)}</b><br><span class="muted small">${esc(b.a)}</span></span><span class="muted small">You gave it ${pt(S.shelf[id].r)}</span></button>`; };
+  el.innerHTML = `<div class="block"><div class="eyebrow">Sharpen your scores</div><h2>Which did you like more?</h2>
+    <p class="lede">Two books you scored close together. Tap the one you enjoyed more. If your pick disagrees with your scores, both shift a few points. It's quick, and it makes your scores (and predictions) more precise.</p></div>
+    ${CMP.msg?`<p class="notice small">${esc(CMP.msg)}</p>`:""}
+    ${CMP.none?`<p class="empty">You've compared every close pair. Score more books, or come back after you've finished a few.</p>`:`<div class="cmpgrid">${card(CMP.a,"a")}<span class="vs">or</span>${card(CMP.b,"b")}</div>
+    <div class="actions"><button class="btn ghost" data-cmp="tie">About the same</button><button class="btn quiet" data-cmp="skip">Skip this pair</button></div>`}
+    <p class="muted small">${S.cmp.length} pair${S.cmp.length===1?"":"s"} compared so far. <a href="#scores">Edit your scores directly</a></p>`;
+}
+
+/* ---------- Edit your scores ---------- */
+const SC = {q:"", sort:"score", order:null};
+function renderScores(){
+  const el = $("#v-scores");
+  const read = readBooks();
+  if(!SC.order){ const by = {score:(a,b)=>(b.r||0)-(a.r||0) || a.t.localeCompare(b.t), title:(a,b)=>a.t.replace(/^(The|A|An) /,"").localeCompare(b.t.replace(/^(The|A|An) /,"")), recent:(a,b)=>String(b.fin||b.at||"").localeCompare(String(a.fin||a.at||""))};
+    SC.order = [...read].sort(by[SC.sort]||by.score).map(b=>b.id); }
+  const q = SC.q.trim().toLowerCase();
+  const rows = SC.order.map(id=>({...book(id), ...entry(id), id})).filter(b=>b.t && entry(b.id) && entry(b.id).st==="read" && (!q || (b.t+" "+b.a).toLowerCase().includes(q)));
+  el.innerHTML = `<div class="block"><div class="eyebrow">Your scores</div><h2>Edit your scores</h2>
+    <p class="lede">Every book you've finished, out of 100. Type a new number or use − and +. Changes save as you go and feed straight into your recommendations. Scores you brought over from stars were multiplied by 20 (4★ became 80).</p></div>
+    <div class="resultbar"><input type="search" id="sc-q" placeholder="Find a book" value="${esc(SC.q)}" aria-label="Find a book" style="max-width:18rem">
+      <label class="ctrl" style="min-width:11rem"><span class="lbl">Order</span><select id="sc-sort">${[["score","Highest score first"],["recent","Recently finished"],["title","Title"]].map(([v,l])=>`<option value="${v}"${SC.sort===v?" selected":""}>${l}</option>`).join("")}</select></label></div>
+    <p class="muted small">${RATED.length} scored${read.length>RATED.length?` · ${read.length-RATED.length} without a score yet`:""}. <a href="#compare">Not sure? Try “Which did you like more?”</a></p>
+    <div class="scorelist">${rows.map(b=>`<div class="scrow">${coverEl(b)}<span class="qt"><b><a href="#book=${encodeURIComponent(b.id)}">${esc(b.t)}</a></b><br><span class="muted small">${esc(b.a)}${b.fin?` · finished ${dateTxt(b.fin)}`:""}</span></span>
+      <span class="scctl"><button class="btn quiet" data-adj="${esc(b.id)}" data-v="-1" aria-label="Lower by one">−</button><input type="number" min="1" max="100" step="1" inputmode="numeric" value="${b.r?pt(b.r):""}" placeholder="–" data-r100n="${esc(b.id)}" data-skind="r" aria-label="Score for ${esc(b.t)}"><button class="btn quiet" data-adj="${esc(b.id)}" data-v="1" aria-label="Raise by one">+</button></span></div>`).join("") || `<p class="empty">No books match.</p>`}</div>`;
 }
 
 /* ---------- Profile ---------- */
@@ -1144,6 +1366,8 @@ function openMore(){
       <a href="#year" data-act="closesearch">Your ${y} in books <span class="muted">›</span></a>
       <a href="#series" data-act="closesearch">Series tracker <span class="muted">›</span></a>
       <a href="#cleanup" data-act="closesearch">Clean up my data <span class="muted">›</span></a>
+      <a href="#scores" data-act="closesearch">Edit your scores <span class="muted">›</span></a>
+      <a href="#compare" data-act="closesearch">Which did you like more? <span class="muted">›</span></a>
       <a href="#rate" data-act="closesearch">Quick-rate books <span class="muted">›</span></a>
       <a href="#profile" data-act="closesearch">Profile, backup and friends <span class="muted">›</span></a>
       <button data-act="search">Search <span class="muted">›</span></button>
@@ -1282,9 +1506,9 @@ async function olFill(){
 }
 
 /* ---------- routing ---------- */
-const VIEWS = ["home","discover","mybooks","browse","taste","profile","year","rate","series","cleanup"];
+const VIEWS = ["home","discover","mybooks","browse","taste","profile","year","rate","series","cleanup","compare","scores"];
 const dirty = new Set(VIEWS); let current = null;
-const ALLVIEWS = ["onboard","home","discover","mybooks","browse","taste","profile","year","rate","series","cleanup","book","friend","incoming"];
+const ALLVIEWS = ["onboard","home","discover","mybooks","browse","taste","profile","year","rate","series","cleanup","compare","scores","book","friend","incoming"];
 function showOnly(v){ ALLVIEWS.forEach(k=>$("#v-"+k).hidden = k!==v); }
 function show(v){
   v = v || "";
@@ -1295,7 +1519,9 @@ function show(v){
   $("#topbar").hidden=false; $("#bottomnav").hidden=false;
   if(!VIEWS.includes(v)) v="home"; current=v;
   showOnly(v);
-  const tabOf = {taste:"more", profile:"more", year:"more", series:"more", cleanup:"more", rate:"more"}[v] || v;
+  const tabOf = {taste:"more", profile:"more", year:"more", series:"more", cleanup:"more", rate:"more", compare:"more", scores:"more"}[v] || v;
+  if(v==="scores" && dirty.has(v)) SC.order = null;
+  if(v==="compare") CMP = CMP && CMP.a ? CMP : null;
   $$(".tabs a").forEach(a=>a.setAttribute("aria-current", a.dataset.tab===v?"page":"false"));
   $$(".bottomnav [data-tab]").forEach(a=>a.setAttribute("aria-current", a.dataset.tab===tabOf?"page":"false"));
   if(dirty.has(v)) renderView(v);
@@ -1313,9 +1539,12 @@ function renderView(v){
   if(v==="rate") renderRate();
   if(v==="series") renderSeries();
   if(v==="cleanup") renderCleanup();
+  if(v==="compare") renderCompare();
+  if(v==="scores") renderScores();
 }
 function changed(){
   recompute(); VIEWS.forEach(v=>dirty.add(v));
+  if(current==="scores"){ dirty.delete("scores"); return; }   // keep the list steady while you edit
   const a = document.activeElement; if(a && (a.tagName==="TEXTAREA" || a.type==="range")) { dirty.delete(current); return; }
   if(current==="friend"){ renderFriend(location.hash.slice(8)); return; }
   if(current==="book"){ const y = window.scrollY; renderBook(decodeURIComponent(location.hash.slice(6))).then(()=>window.scrollTo(0,y)); return; }
@@ -1358,16 +1587,23 @@ document.addEventListener("click", e=>{
     if(st==="read" && !e.fin) patch.fin = today(); if(st==="reading" && !e.start) patch.start = today(); if(st==="dnf" && !e.stop) patch.stop = today();
     if(st==="read" && e.st==="reading"){ const b = book(id); if(b && b.p){ const cur = e.page ?? Math.round((e.pct||0)*b.p/100); logPages(b.p - cur); patch.page = b.p; patch.pct = 100; } }
     OPEN.add(($(`[data-key$=":${CSS.escape(id)}"]`)||{dataset:{}}).dataset.key);
-    setEntry(id, patch); return;
+    setEntry(id, patch);
+    if(st==="read"){ const sn = seriesNextAfter(id), s2 = sn && status(sn.b.id);
+      if(sn && (!s2 || s2==="want") && queueIdx(sn.b.id)<0){ if(!s2) S.shelf[sn.b.id] = {st:"want", at:today()}; qAdd(sn.b.id, true); save(); changed(); toast(`${sn.b.t} is next in the series, so it's at the top of Up Next.`); } }
+    return;
   }
   if(d.olst){ const doc = SH.ol && SH.ol[+d.oli]; if(doc) addFromOL(doc, d.olst); return; }
-  if(d.star!==undefined && d.sid){ const cur = (S.shelf[d.sid]||{})[d.skind]||0, i = +d.star; const v = i===0 ? null : cur===i ? i-0.5 : cur===i-0.5 ? i : i; setEntry(d.sid, {[d.skind]: v||null}); return; }
+  if(d.rclear){ setScore(d.rclear, d.skind, null); return; }
+  if(d.why!==undefined && d.id){ setEntry(d.id, {why: d.why||null}); if(!d.why) return; toast(d.why==="other" ? "Thanks. Noted." : "Got it. Bookshelf will take that into account."); return; }
+  if(d.cmp){ cmpPick(d.cmp); return; }
+  if(d.adj){ const inp = t.parentElement.querySelector("[data-r100n]"); const cur = +(inp.value||70), v = Math.max(1, Math.min(100, cur + (+d.v))); inp.value = v; clearTimeout(adjT); adjT = setTimeout(()=>setScore(d.adj, "r", v), 450); return; }
   if(d.fmt && d.id){ const cur = (S.shelf[d.id]||{}).fmt; setEntry(d.id, {fmt: cur===d.fmt ? null : d.fmt}); return; }
   if(d.addp && d.id){ const b = book(d.id), e = S.shelf[d.id]||{}; if(b && b.p){ const cur = e.page ?? Math.round((e.pct||0)*b.p/100); setPage(d.id, cur + (+d.addp)); toast(`On page ${Math.min(b.p, cur + (+d.addp))} of ${b.p}.`); } return; }
   if(d.qd){ const b=book(d.id); let v=d.v; if(d.qd==="pace"||d.qd==="talk") v=+v; b[d.qd]=v; save(); changed(); return; }
   if(d.qtag){ const b=book(d.id); toggleIn(b.tags, d.qtag, 5); save(); changed(); return; }
   // discover
   if(d.preset){ applyPreset(FS.preset===d.preset && d.preset!=="best" ? "best" : d.preset); renderDiscoverControls(); renderDiscoverResults(); return; }
+  if(d.mood){ if(d.mood==="__clear"){ FS.moods = []; if(FS.preset==="best") FS.lanes = null; } else toggleMood(d.mood); renderDiscoverControls(); renderDiscoverResults(); return; }
   if(d.fmode){ FS.mode=d.fmode; FS.preset=""; if(d.fmode==="like" && !FS.like){ const r=readBooks()[0]; if(r) FS.like=r.id; } renderDiscoverControls(); renderDiscoverResults(); return; }
   if(d.flane){ const s=fLanes().slice(); toggleIn(s,d.flane); FS.lanes=s; FS.preset=""; t.setAttribute("aria-pressed", s.includes(d.flane)); renderDiscoverResults(); return; }
   if(d.fmust){ toggleIn(FS.must,d.fmust); FS.preset=""; FS.any=[]; FS.not=[]; t.setAttribute("aria-pressed", FS.must.includes(d.fmust)); renderDiscoverResults(); return; }
@@ -1406,7 +1642,14 @@ document.addEventListener("click", e=>{
   if(act==="closesheet") closeSheet();
   if(act==="olsearch") olSearch();
   if(act==="open"){ if(!$("#search").hidden) closeSearch(); if(!$("#sheet").hidden) closeSheet(); openBook(id); }
-  if(act==="next"){ S.next = S.next===id ? null : id; save(); changed(); }
+  if(act==="qall"){ MB.tab="want"; dirty.add("mybooks"); if(current!=="mybooks") location.hash="mybooks"; else renderMyBooks(); return; }
+  if(act==="qadd"){ qAdd(id); save(); changed(); toast(`Added to Up Next (#${queueIdx(id)+1}).`); }
+  if(act==="qtop"){ qAdd(id, true); save(); changed(); toast("It's at the top of Up Next."); }
+  if(act==="qremove"){ qRemove(id); save(); changed(); }
+  if(act==="qup"){ qMove(id, -1); save(); changed(); }
+  if(act==="qdown"){ qMove(id, 1); save(); changed(); }
+  if(act==="qskip"){ qSkip(id); save(); changed(); toast("Moved to the back of Up Next."); }
+  if(act==="qwantadd"){ if(!status(id)) setEntry(id, {st:"want"}); qAdd(id); save(); changed(); toast("Added to your list and Up Next."); }
   if(act==="like"){ FS.mode="like"; FS.like=id; FS.lanes=[...LANES]; FS.preset=""; FS.must=[]; FS.hooksMin=0; FS.len="any"; FS.pace="any"; FS.series="any"; FS.award=false; $("#v-discover").innerHTML=""; dirty.add("discover"); location.hash="discover"; if(current==="discover") renderView("discover"); }
   if(act==="surprise"){ const l=findResults().slice(0,10); if(l.length) openBook(l[Math.floor(Math.random()*l.length)].b.id); }
   if(act==="findall"){ FS.all=!FS.all; renderDiscoverResults(); }
@@ -1450,8 +1693,10 @@ document.addEventListener("click", e=>{
 });
 document.addEventListener("change", async e=>{
   const t = e.target, id = t.id;
-  if(t.dataset.drate){ setEntry(t.dataset.drate, {dr: t.value ? +t.value : null}); return; }
-  if(t.dataset.rate){ const v = t.value ? +t.value : null; setEntry(t.dataset.rate, {r:v}); return; }
+  if(t.dataset.r100 || t.dataset.r100n){ const id = t.dataset.r100 || t.dataset.r100n, v = Math.round(+t.value);
+    if(t.dataset.r100n && t.value==="") { setScore(id, t.dataset.skind, null); return; }
+    if(v>=1 && v<=100){ setScore(id, t.dataset.skind, v); const msg = t.dataset.skind==="r" ? `Scored ${v}.` : `Score so far: ${v}.`; toast(msg); } else toast("Scores go from 1 to 100.");
+    return; }
   if(t.dataset.date){ setEntry(t.dataset.id, {[t.dataset.date]: t.value||null}); return; }
   if(t.dataset.note!==undefined){ const v=t.value.trim(); if(v!==(S.shelf[t.dataset.note]||{}).note) setEntry(t.dataset.note, {note:v}); return; }
   if(t.dataset.pct){ const id = t.dataset.pct, b = book(id), pct = +t.value; if(b && b.p) setPage(id, Math.round(pct*b.p/100)); else setEntry(id, {pct}); return; }
@@ -1472,6 +1717,8 @@ document.addEventListener("change", async e=>{
   if(id==="f-hooks"){ FS.hooksMin=+t.value; FS.preset=""; renderDiscoverResults(); return; }
   if(id==="f-like"){ FS.like=t.value; renderDiscoverResults(); return; }
   if(id==="f-award"){ FS.award=t.checked; renderDiscoverResults(); return; }
+  if(id==="f-conf"){ FS.conf=t.value; renderDiscoverResults(); return; }
+  if(id==="sc-sort"){ SC.sort=t.value; SC.order=null; renderScores(); return; }
   if(id==="mb-sort"){ MB.sort=t.value; renderMyBooks(); return; }
   if(id==="mb-fmt"){ MB.fmt=t.value; renderMyBooks(); return; }
   const bmap = {"b-sort":"sort","b-len":"len","b-pace":"pace","b-talk":"talk","b-pov":"pov","b-era":"era","b-series":"series"};
@@ -1479,14 +1726,16 @@ document.addEventListener("change", async e=>{
   if(id==="b-award"){ BS.award=t.checked; renderBrowseResults(); return; }
   if(id==="b-hide"){ BS.hideShelf=t.checked; renderBrowseResults(); return; }
 });
-let qT;
+let qT, adjT;
 document.addEventListener("input", e=>{
   const t=e.target;
   if(t.id==="b-q"){ BS.q=t.value; BS.limit=60; clearTimeout(qT); qT=setTimeout(renderBrowseResults,120); }
   if(t.id==="ob-q"){ OB.q=t.value; clearTimeout(qT); qT=setTimeout(renderObResults,100); }
   if(t.id==="s-q"){ SR.q=t.value; SR.sel=0; clearTimeout(qT); qT=setTimeout(renderSearchResults,80); }
+  if(t.id==="sc-q"){ SC.q=t.value; clearTimeout(qT); qT=setTimeout(()=>{ renderScores(); const i=$("#sc-q"); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } },150); }
   if(t.id==="sh-q"){ SH.q=t.value; clearTimeout(qT); qT=setTimeout(renderSheetResults,100); }
   if(t.dataset.pct){ const s=$("#pv-"+CSS.escape(t.dataset.pct)); if(s) s.textContent=t.value; }
+  if(t.dataset.r100){ t.classList.remove("unset"); const n = t.parentElement.querySelector("[data-r100n]"); if(n) n.value = t.value; }
 });
 document.addEventListener("keydown", e=>{
   if(e.key==="/" && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||"") && $("#search").hidden && S.profile.onboarded && $("#wrapped").hidden){ e.preventDefault(); openSearch(); return; }
@@ -1578,9 +1827,9 @@ function friendPayload(){
 }
 function cleanFriend(j){
   if(!j || j.k!=="friend" || !Array.isArray(j.b)) return null;
-  const books = j.b.slice(0,3000).map(x=>{ if(!Array.isArray(x)) return null; const r = numIn(x[1],0.5,5);
-    if(typeof x[0]==="string" && CATMAP[x[0]]) return {id:x[0], b:CATMAP[x[0]], r:r?Math.round(r*2)/2:null, fav:!!x[2]};
-    if(x[0]===null && x[3]) return {id:null, t:str(x[3],300), a:str(x[4],200), r:r?Math.round(r*2)/2:null, fav:!!x[2]};
+  const books = j.b.slice(0,3000).map(x=>{ if(!Array.isArray(x)) return null; const r = numIn(x[1],0.05,5);
+    if(typeof x[0]==="string" && CATMAP[x[0]]) return {id:x[0], b:CATMAP[x[0]], r:r?Math.round(r*20)/20:null, fav:!!x[2]};
+    if(x[0]===null && x[3]) return {id:null, t:str(x[3],300), a:str(x[4],200), r:r?Math.round(r*20)/20:null, fav:!!x[2]};
     return null; }).filter(Boolean);
   return {name:str(j.n,60)||"Your friend", date:isDate(j.d), books};
 }
@@ -1618,16 +1867,16 @@ async function renderFriend(code){
   el.innerHTML = `
   <div class="block"><div class="eyebrow">A friend's shelf${F.date?` · shared ${dateTxt(F.date)}`:""}</div>
     <h1>${name}'s books</h1>
-    <p class="lede">${F.books.length} book${F.books.length===1?"":"s"} read${avg?`, averaging ${fmt1(avg)}★`:""}. This is a snapshot ${name} sent you. It's read-only and never changes your own recommendations.</p></div>
+    <p class="lede">${F.books.length} book${F.books.length===1?"":"s"} read${avg?`, averaging ${pt(avg)}`:""}. This is a snapshot ${name} sent you. It's read-only and never changes your own recommendations.</p></div>
   ${!S.profile.onboarded?`<div class="panel block"><h3>Start your own shelf to compare</h3><p class="small">Set up your own Bookshelf in about a minute and you'll see how your taste matches ${name}'s. Your shelf stays on your device.</p><div class="actions"><button class="btn" data-act="frstart">Set up my shelf</button></div></div>`:""}
   ${m?`<div class="grid3">
     <div class="panel feature"><div class="eyebrow">Taste match</div><div class="kpi" style="border:0;padding:0"><b>${m.score}</b></div><div class="t">${m.label}</div>
       <p class="muted small">From ${m.both.length} book${m.both.length===1?"":"s"} you've both rated${m.nPred?`, plus how Bookshelf predicts you'd rate ${m.nPred} more of theirs`:""}.${m.both.length<5?" It firms up as you share more books.":""}</p></div>
-    <div class="panel feature"><div class="eyebrow">You both loved</div>${bothLoved.length?bothLoved.slice(0,6).map(x=>`<div class="small"><b>${esc(x.b.t)}</b> <span class="muted">you ${starTxt(entry(x.id).r)}, ${name} ${starTxt(x.r)}</span></div>`).join(""):`<p class="muted small">No shared 4.5★+ books yet.</p>`}</div>
+    <div class="panel feature"><div class="eyebrow">You both loved</div>${bothLoved.length?bothLoved.slice(0,6).map(x=>`<div class="small"><b>${esc(x.b.t)}</b> <span class="muted">you ${starTxt(entry(x.id).r)}, ${name} ${starTxt(x.r)}</span></div>`).join(""):`<p class="muted small">No shared 90+ books yet.</p>`}</div>
     <div class="panel feature"><div class="eyebrow">Where you disagree</div>${split.length?split.slice(0,6).map(x=>`<div class="small"><b>${esc(x.b.t)}</b> <span class="muted">you ${starTxt(entry(x.id).r)}, ${name} ${starTxt(x.r)}</span></div>`).join(""):`<p class="muted small">${m.both.length?"No big disagreements.":"Rate more of the same books to see this."}</p>`}</div>
   </div>`:(S.profile.onboarded?`<p class="notice">Rate a few books you've read and you'll see how your taste matches ${name}'s.</p>`:"")}
-  <div class="block"><h2>${name}'s favorites you haven't read</h2><p class="muted small">Books ${name} rated 4★ or higher${S.profile.onboarded?", with your fit score for each. Open one to add it to your list.":", best first."}</p>
-    ${loved.length?`<ul class="books">${loved.slice(0,showN).map(x=>bookCard(x.b,{ctx:"fr", note:`${F.name} ${starTxt(x.r)}${x.fav?" · all-time favorite":""}`, badge: RATED.length ? null : `<span class="score ${rCls(x.r)}" title="${name}'s rating"><span><b>${x.r%1?x.r.toFixed(1):x.r}</b><small>stars</small></span></span>`})).join("")}</ul>${loved.length>10?`<button class="btn ghost" data-act="frall">${FR.all?"Show top 10":"Show all "+loved.length}</button>`:""}`:`<p class="empty">${rated.length?`You've already read everything ${name} rated 4★ or higher.`:`${name} hasn't rated any books yet.`}</p>`}</div>
+  <div class="block"><h2>${name}'s favorites you haven't read</h2><p class="muted small">Books ${name} scored 80 or higher${S.profile.onboarded?", with your predicted score for each. Open one to add it to your list.":", best first."}</p>
+    ${loved.length?`<ul class="books">${loved.slice(0,showN).map(x=>bookCard(x.b,{ctx:"fr", note:`${F.name} ${starTxt(x.r)}${x.fav?" · all-time favorite":""}`, badge: RATED.length ? null : `<span class="score ${rCls(x.r)}" title="${name}'s rating"><span><b>${pt(x.r)}</b><small>their score</small></span></span>`})).join("")}</ul>${loved.length>10?`<button class="btn ghost" data-act="frall">${FR.all?"Show top 10":"Show all "+loved.length}</button>`:""}`:`<p class="empty">${rated.length?`You've already read everything ${name} scored 80 or higher.`:`${name} hasn't rated any books yet.`}</p>`}</div>
   ${others.length?`<div class="block"><h3>Also on ${name}'s shelf</h3><p class="muted small">Not in the Bookshelf catalog, so there's no fit score.</p><p class="small">${others.slice(0,60).map(x=>`${esc(x.t)} <span class="muted">(${esc(x.a)}${x.r?`, ${starTxt(x.r)}`:""})</span>`).join(" · ")}</p></div>`:""}
   <div class="actions">${saved?`<span class="muted small">Saved on this device. Find it later under Profile → Friends.</span>`:`<button class="btn ghost" data-act="frsave">Save ${name}'s shelf on this device</button>`}${S.profile.onboarded?`<a class="btn quiet" href="#home">Back to my shelf</a>`:""}</div>`;
 }
@@ -1665,7 +1914,7 @@ let rz; window.addEventListener("resize", ()=>{ clearTimeout(rz); rz=setTimeout(
 function mergeInto(cid, tid){
   const e = S.shelf[cid]; if(e && !S.shelf[tid]) S.shelf[tid] = e;
   delete S.shelf[cid]; delete S.custom[cid]; delete S.suggest[cid];
-  S.profile.favorites = S.profile.favorites.map(f=>f===cid?tid:f); if(S.next===cid) S.next = tid;
+  S.profile.favorites = S.profile.favorites.map(f=>f===cid?tid:f); S.queue = (S.queue||[]).map(x=>x===cid?tid:x);
 }
 function adoptCatalogBooks(){
   let moved = 0;
@@ -1675,7 +1924,7 @@ function adoptCatalogBooks(){
     if(e && !S.shelf[hit.id]) S.shelf[hit.id] = e;
     delete S.shelf[cid]; delete S.custom[cid];
     S.profile.favorites = S.profile.favorites.map(f=>f===cid?hit.id:f);
-    if(S.next===cid) S.next = hit.id;
+    S.queue = (S.queue||[]).map(x=>x===cid?hit.id:x);
     moved++;
   }
   if(moved) save();

@@ -5,17 +5,19 @@ A free reading tracker with personal book recommendations.
 - Track what you've read, what you're reading, what you want to read and what you didn't finish (with where you stopped).
 - Book covers from Open Library, with a generated cover when there isn't one. Covers can be turned off in Profile.
 - A page for every book: cover, details, "most like this", the rest of its series, more by the author, what saved friends thought, and links to find it at a library (Libby, WorldCat) or buy it (Bookshop.org). Each book page has its own shareable link.
-- Search from anywhere (press /), a bottom tab bar on phones, a cover-grid view, star ratings, light/dark/auto appearance.
-- Discover moods ("Can't put it down", "Short enough for a flight", "A love story"…), "Because you loved…" rows on Home, and lists that skip repeats of the same author or series and start series at book 1.
+- Search from anywhere (press /), a bottom tab bar on phones, a cover-grid view, scores out of 100 (slider or typed; an "Edit your scores" page to adjust them all), light/dark/auto appearance.
+- Discover moods that combine (pick "Dark and twisty" plus "Short enough for a flight"), a confidence filter (confident picks or long shots), "Because you loved…" rows on Home, and lists that skip repeats of the same author or series and start series at book 1.
 - Log reading by page number with quick +10/+25/+50 buttons, a reading-days calendar with streaks, and a series tracker.
 - Goodreads import also brings read counts, date added, reviews (as notes) and a favorites shelf; near-miss titles are offered as "Did you mean…?" on the Clean up page, which also catches missing dates, ratings and formats.
 - Track the format you read in (print, ebook, audiobook); Goodreads imports bring it over.
 - A yearly reading goal on Home, a "Your year in books" recap page, and a Wrapped-style story of your year with a shareable summary image.
 - Quick-rate: new readers rate well-known books in a minute to get personal recommendations right away.
 - "Next in your series" on Home picks up every series you've started.
+- Up Next: your own ordered reading queue. Top three on Home, reorder or skip, and finishing a series book puts the next one at the top.
 - Share your shelf with a friend by link: they see your favorites they haven't read and a taste match score.
 - Move your shelf to another device with a link, no account needed.
-- Every genre, including romance and young adult. Rate books (half stars allowed) and get a fit score (your predicted rating on a 0–100 scale) for every book. Rare shared themes count more than common ones, authors you've rated pull their other books up or down, award winners get a small lift, and after 15 ratings the weights tune themselves to each reader in a hand-described catalog of about 1,500 titles.
+- Every genre, including romance and young adult. Score books out of 100 and every other book shows the score you'd likely give it. Rare shared themes count more than common ones, authors you've rated pull their other books up or down, award winners get a small lift, and after 15 ratings the weights tune themselves to each reader in a hand-described catalog of about 1,750 titles.
+- Self-calibrating from 8 scores: an accuracy report (how close predictions get, by band), automatic correction of any steady lean, a learned rate at which old scores fade, traits you consistently score low marked down (only when that's shown to help; dialogue never counts against a book), "Predicted 84, you gave 62" prompts that ask why, a "Which did you like more?" game that sharpens scores, stale want-to-read books that stop counting in a book's favor, and an occasional labeled learning pick. Old star ratings convert at ×20.
 - Import your Goodreads library (My Books → Import and export → Export library).
 - Charts of your reading taste: genres, pace, length, narration, themes and more.
 - Add it to your phone's home screen to use it like an app.

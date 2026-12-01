@@ -1318,6 +1318,10 @@ CATALOG_ROWS.forEach(r=>{ if(LOVE.has(r[0]) && !r[12].split(" ").includes("roman
 
 /* Corrections to facts in catalog.js, checked against publishers (Nov 2026). Index: 5 = pages, 6 = year first published. */
 (function(){
-const FIX = {"london-falling--keefe": {5:384, 6:2026}};
+// Corrections from reviewing big prediction misses (Dec 2026): Shotgun Lovesongs is a quiet, slow, four-voice
+// small-town novel rather than a narrator-driven one; The Whistler's investigator isn't a "gifted underdog".
+const FIX = {"london-falling--keefe": {5:384, 6:2026},
+  "shotgun-lovesongs--butler": {10:1, 12:"emotional family nature coming"},
+  "the-whistler--grisham": {12:"crime conspiracy politics mystery"}};
 CATALOG_ROWS.forEach(r=>{ const f = FIX[r[0]]; if(f) for(const k in f) r[k] = f[k]; });
 })();
