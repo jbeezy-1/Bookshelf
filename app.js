@@ -879,12 +879,92 @@ function findResults(){
   }
   return list;
 }
+/* ---------- Describe it: type a premise, get books that fit ----------
+   Runs entirely in the browser: the premise is matched against every book's description, hook, setting,
+   subgenre and themes (with a small dictionary of related words), then blended with your predicted score. */
+const STOP = new Set("a an the and or but of to in on at for with by from about into over after before under between through during without within is are was were be been being it its this that these those i me my we our you your he she they them his her their who whom which what where when why how there here some any all more most very just like want looking look across around set place book books novel story stories read something someone kind type set sort one ones lot really bit not no nor so than then also can could would should will do does did has have had".split(" "));
+const stemW = w => w.length>5 && w.endsWith("ies") ? w.slice(0,-3)+"y" : w.length>5 && w.endsWith("ing") ? w.slice(0,-3) : w.length>4 && w.endsWith("ed") ? w.slice(0,-2) : w.length>4 && w.endsWith("es") ? w.slice(0,-2) : w.length>3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0,-1) : w;
+const toks = t => String(t||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").split(" ").filter(w=>w.length>1 && !STOP.has(w)).map(stemW);
+// Related words: a premise that says "spy" should also find "espionage", "MI6", "agent"...
+const SYN = {spy:"espionage agent intelligence cia mi5 mi6 kgb defector mole spie", heist:"con thief thieve robbery steal job crew caper", detective:"investigator inspector sleuth murder case cop police", murder:"kill killer killing death body",
+  space:"ship starship planet galaxy astronaut station orbit mar moon alien", alien:"first contact extraterrestrial invasion", ai:"artificial intelligence robot android machine computer", robot:"android ai machine",
+  magic:"wizard sorcer spell mage witch magician", dragon:"wyrm", war:"soldier battle army front military", wwii:"world war ii nazi 1940 1944 blitz", ww2:"world war ii nazi", ww1:"world war trench 1914 1918",
+  time:"travel loop past future", survival:"stranded survive wilderness castaway", ocean:"sea ship sailor whal island", sea:"ocean ship sailor island", arctic:"ice polar antarctic expedition snow",
+  baseball:"pitcher team league diamond", sport:"team game athlete coach season", football:"nfl team coach", school:"academy student college university boarding", college:"university student campus",
+  funny:"comic humor witty hilariou", scary:"horror terrifying haunted dread", ghost:"haunt haunted spirit", haunted:"ghost house haunt", cult:"sect commune", serial:"killer murder",
+  courtroom:"lawyer trial legal attorney judge", lawyer:"legal trial courtroom attorney firm", legal:"lawyer trial courtroom", mafia:"mob gangster crime boss", mob:"mafia gangster", western:"cowboy frontier ranger cattle outlaw",
+  dystopia:"regime totalitarian future collapse", apocalypse:"collapse pandemic survivor end world", pandemic:"plague virus flu outbreak", plague:"pandemic virus outbreak", romance:"love affair marriage", love:"romance affair",
+  revenge:"vengeance avenge betray", conspiracy:"cover secret plot", kingdom:"king queen throne court prince", royal:"king queen prince princess throne court", pirate:"ship sea caribbean", hacker:"computer cyber hack",
+  family:"saga generation mother father sister brother daughter son", friendship:"friend", mountain:"climb climber everest", climbing:"everest mountain", true:"real", memoir:"life story", grief:"loss death mourn",
+  small:"town village", town:"village small", heist2:"", victorian:"1880s 1890s 19th century london gaslit", india:"indian kerala bombay mumbai delhi calcutta punjab raj", china:"chinese beijing shanghai", japan:"japanese tokyo kyoto", africa:"african nigeria kenya congo ghana", france:"french paris", paris:"france french", russia:"russian moscow soviet", ireland:"irish dublin", italy:"italian rome venice florence naples", frozen:"ice snow arctic winter cold", planet:"world alien colony", medieval:"knight castle king", rome:"roman empire", roman:"rome empire", greek:"myth god ancient", myth:"god legend mythology",
+  vampire:"blood undead", zombie:"undead plague", whodunit:"mystery murder detective", mystery:"puzzle secret detective", twist:"twisty surprise", underdog:"orphan outcast", orphan:"underdog", assassin:"killer hitman", hitman:"assassin killer"};
+const SYNMAP = {}; Object.entries(SYN).forEach(([k,v])=>{ const ks = stemW(k); SYNMAP[ks] = toks(v).filter(x=>x!==ks); });
+// Words that switch on a theme, a length or a pace directly.
+const TAGWORD = {spy:"spy",espionage:"spy",heist:"heist",con:"heist",twist:"twists",twisty:"twists",narrator:"narrator",revenge:"revenge",survival:"survival",survive:"survival",funny:"funny",dark:"dark",war:"war",
+  western:"western",space:"space",time:"time",sport:"sports",baseball:"sports",football:"sports",golf:"sports",romance:"romance",love:"romance",family:"family",nature:"nature",wilderness:"nature",gothic:"gothic",
+  conspiracy:"conspiracy",mystery:"mystery",whodunit:"mystery",detective:"mystery",academy:"academy",school:"academy",science:"science",crime:"crime",mafia:"crime",mob:"crime",politic:"politics",epic:"epic",
+  true:"truestory",memoir:"truestory",underdog:"underdog",coming:"coming",heartbreaking:"emotional",emotional:"emotional",cat:"catmouse",chase:"catmouse",hunt:"catmouse",manhunt:"catmouse"};
+let PIDX = null;
+function premiseIndex(){
+  if(PIDX) return PIDX;
+  const docs = CAT.map(b=>{ const f = {}; const add = (txt, w) => toks(txt).forEach(t=>f[t] = (f[t]||0) + w);
+    add(b.desc||"", 1); add(b.hook, 1.5); add(b.set, 2); add(b.sub, 2); add(b.lane, 1.5); add(ERAS[b.era]||"", 1); add(b.tags.map(t=>TAGS[t]).join(" "), 2); add(b.t, 1);
+    return {b, f, len:Object.values(f).reduce((a,x)=>a+x,0)}; });
+  const df = {}; docs.forEach(d=>Object.keys(d.f).forEach(t=>df[t]=(df[t]||0)+1));
+  const avg = docs.reduce((a,d)=>a+d.len,0)/docs.length;
+  return PIDX = {docs, df, avg, N:docs.length};
+}
+function premiseSearch(q, includeRead){
+  const I = premiseIndex(), raw = toks(q); if(!raw.length) return {list:[], terms:[]};
+  const lower = q.toLowerCase();
+  // Query terms with weights: what you typed counts fully, related words count less.
+  const W = {}; raw.forEach(t=>{ W[t] = Math.max(W[t]||0, 1); (SYNMAP[t]||[]).forEach(s=>{ W[s] = Math.max(W[s]||0, 0.45); }); });
+  const tagHits = new Set(raw.map(t=>TAGWORD[t]).filter(Boolean));
+  if(/cat and mouse|cat-and-mouse/.test(lower)) tagHits.add("catmouse");
+  if(/true story|based on a true|real life|nonfiction|non-fiction/.test(lower)) tagHits.add("truestory");
+  if(/time travel|time loop|parallel world|multiverse/.test(lower)) tagHits.add("time");
+  const len = /\b(short|quick|novella|weekend|flight)\b/.test(lower) ? "short" : /\b(long|doorstop|epic|immersive|sprawling)\b/.test(lower) ? "long+" : null;
+  const pace = /fast|page.?turner|gripping|can'?t put|propulsive|thrill ride/.test(lower) ? 3 : /slow burn|slow-burn|quiet|meditative|leisurely/.test(lower) ? 1 : null;
+  const lane = LANES.find(l=>lower.includes(l.toLowerCase())) || (/\bsci.?fi|science fiction\b/.test(lower) ? "Sci-fi" : /\bya\b|teen/.test(lower) ? "Young adult" : null);
+  const k1 = 1.2, bb = 0.6;
+  let out = I.docs.map(d=>{ let s = 0; const hit = [];
+    for(const [t,w] of Object.entries(W)){ const tf = d.f[t]; if(!tf) continue; const idfv = Math.log(1 + (I.N - I.df[t] + 0.5)/(I.df[t] + 0.5));
+      s += w * idfv * (tf*(k1+1))/(tf + k1*(1 - bb + bb*d.len/I.avg)); if(w===1) hit.push(t); }
+    const tags = [...tagHits].filter(t=>d.b.tags.includes(t)); s += tags.length*1.2;
+    // Books that cover more of what you described beat books that match one word many times.
+    const cover = raw.length ? new Set(hit).size / new Set(raw).size : 0; s *= 0.55 + 0.45*cover;
+    if(len && inLen(d.b.p, len)) s += 0.8; if(pace && d.b.pace===pace) s += 0.8; if(lane && d.b.lane===lane) s += 1.5;
+    return {b:d.b, rel:s, hit, tags}; }).filter(x=>x.rel>0);
+  if(!includeRead) out = out.filter(x=>!["read","dnf","passed"].includes(status(x.b.id)));
+  const max = Math.max(...out.map(x=>x.rel), 1e-9);
+  out = out.filter(x=>x.rel >= max*0.3).map(x=>({...x, key: x.rel/max*0.75 + (RATED.length ? fit(x.b.id).fit/100*0.25 : 0)}));
+  out.sort((a,c)=>c.key-a.key);
+  // Words from the premise each book matched, in your own spelling.
+  const orig = {}; String(q).toLowerCase().replace(/[^a-z0-9]+/g," ").split(" ").forEach(w=>{ if(w) orig[stemW(w)] ||= w; });
+  out.forEach(x=>{ x.words = [...new Set(x.hit.map(t=>orig[t]||t))].slice(0,5); });
+  return {list: diversify(out, x=>x.b), terms: raw};
+}
+const PQ = (()=>{ try{ return JSON.parse(localStorage.getItem("bookshelf-premise"))||{q:"", read:false, all:false}; }catch(e){ return {q:"", read:false, all:false}; } })();
+const PREMISE_EX = ["A spy thriller in Cold War Berlin","A heist crew in a fantasy city","Survival in the Arctic","A small-town baseball story","A courtroom drama with a twist","Space exploration and first contact","A haunted house in the countryside","True story of a disaster at sea"];
+function renderPremise(){
+  const el = $("#p-results"); if(!el) return;
+  try{ localStorage.setItem("bookshelf-premise", JSON.stringify(PQ)); }catch(e){}
+  if(!PQ.q.trim()){ el.innerHTML = `<div class="chips">${PREMISE_EX.map(x=>`<button class="chip" data-pex="${esc(x)}">${esc(x)}</button>`).join("")}</div>`; return; }
+  const {list} = premiseSearch(PQ.q, PQ.read), show = PQ.all ? list.slice(0,40) : list.slice(0,10);
+  el.innerHTML = `<div class="resultbar"><h3>${list.length?`${list.length} book${list.length===1?"":"s"} fit “${esc(PQ.q.trim().slice(0,60))}”`:"No close matches"}</h3><span class="actions"><label class="check"><input type="checkbox" id="p-read"${PQ.read?" checked":""}> Include books I've read</label><button class="btn quiet" data-act="pclear">Clear</button></span></div>
+    ${list.length?`<p class="muted small">Best matches first, nudged toward books you'd likely score high. Open one to see why it fits you.</p><ul class="books">${show.map((x,i)=>bookCard(x.b,{ctx:"prem", rank:i+1, note: x.words.length ? "Matches: "+x.words.join(", ") : x.tags.length ? "Matches: "+x.tags.map(t=>TAGS[t].toLowerCase()).join(", ") : ""})).join("")}</ul>${list.length>10?`<button class="btn ghost" data-act="pall">${PQ.all?"Show top 10":"Show more"}</button>`:""}`
+      :`<p class="empty">Nothing in the catalog matches those words. Try describing it differently: a setting (“Montana”, “1920s Paris”), a situation (“trapped”, “heist”) or a feel (“funny”, “dark”).</p>`}`;
+}
 function renderDiscoverControls(){
   const tagOpts = ["narrator","catmouse","twists","underdog","mystery","spy","time","heist","war","academy","worldbuild","science","funny","emotional","epic","truestory","sports","space"];
   const readOpts = readBooks().sort((a,b)=>(b.r||0)-(a.r||0));
   $("#v-discover").innerHTML = `
   <div class="block"><div class="eyebrow">Discover</div><h2>What are you in the mood for?</h2>
     <p class="lede">Ranked by the score you'd likely give each one, out of 100: how you scored the books most like it, plus a boost for what you said hooks you. ${RATED.length<5?"Rate more of what you've read and this gets sharper.":""}</p></div>
+  <div class="panel block" id="premise"><h3>Describe what you want</h3>
+    <p class="muted small">Type a premise in your own words: a setting, a situation, a kind of character, a feel. Bookshelf finds books that fit and leans toward ones you'd score high.</p>
+    <form class="premform" data-premise="1"><input type="search" id="p-q" value="${esc(PQ.q)}" placeholder="e.g. a con artist in 1920s New York, or a crew stranded on a frozen planet" aria-label="Describe the book you want" enterkeyhint="search"><button class="btn" type="submit">Find books</button></form>
+    <div id="p-results"></div></div>
   <div class="panel controls">
     <div class="ctrl"><span class="lbl">Moods <span class="muted">· pick one or combine a few</span></span><div class="chips">${MOODS.map(([k,l])=>`<button class="chip" data-mood="${k}" aria-pressed="${FS.moods.includes(k)}">${esc(l)}</button>`).join("")}${FS.moods.length?`<button class="chip quietchip" data-mood="__clear">Clear moods</button>`:""}</div></div>
     <div class="ctrl"><span class="lbl">Start from</span><div class="chips">${presets().map(([k,l])=>`<button class="chip" data-preset="${k}" aria-pressed="${FS.preset===k}">${esc(l)}</button>`).join("")}</div></div>
@@ -902,6 +982,7 @@ function renderDiscoverControls(){
     <label class="check"><input type="checkbox" id="f-award"${FS.award?" checked":""}> Major award winners only</label>
   </div>
   <div id="f-results" class="block"></div>`;
+  renderPremise();
 }
 function renderDiscoverResults(){
   try{ localStorage.setItem("bookshelf-find", JSON.stringify(FS)); }catch(e){}
@@ -1530,7 +1611,7 @@ function show(v){
 function renderView(v){
   dirty.delete(v);
   if(v==="home") renderHome();
-  if(v==="discover"){ if(!$("#f-results")) renderDiscoverControls(); renderDiscoverResults(); }
+  if(v==="discover"){ if(!$("#f-results")) renderDiscoverControls(); else renderPremise(); renderDiscoverResults(); }
   if(v==="mybooks") renderMyBooks();
   if(v==="browse"){ if(!$("#b-results")) renderBrowseControls(); renderBrowseResults(); }
   if(v==="taste") renderTaste();
@@ -1603,6 +1684,7 @@ document.addEventListener("click", e=>{
   if(d.qtag){ const b=book(d.id); toggleIn(b.tags, d.qtag, 5); save(); changed(); return; }
   // discover
   if(d.preset){ applyPreset(FS.preset===d.preset && d.preset!=="best" ? "best" : d.preset); renderDiscoverControls(); renderDiscoverResults(); return; }
+  if(d.pex){ PQ.q = d.pex; PQ.all = false; const i = $("#p-q"); if(i) i.value = d.pex; renderPremise(); return; }
   if(d.mood){ if(d.mood==="__clear"){ FS.moods = []; if(FS.preset==="best") FS.lanes = null; } else toggleMood(d.mood); renderDiscoverControls(); renderDiscoverResults(); return; }
   if(d.fmode){ FS.mode=d.fmode; FS.preset=""; if(d.fmode==="like" && !FS.like){ const r=readBooks()[0]; if(r) FS.like=r.id; } renderDiscoverControls(); renderDiscoverResults(); return; }
   if(d.flane){ const s=fLanes().slice(); toggleIn(s,d.flane); FS.lanes=s; FS.preset=""; t.setAttribute("aria-pressed", s.includes(d.flane)); renderDiscoverResults(); return; }
@@ -1652,6 +1734,8 @@ document.addEventListener("click", e=>{
   if(act==="qwantadd"){ if(!status(id)) setEntry(id, {st:"want"}); qAdd(id); save(); changed(); toast("Added to your list and Up Next."); }
   if(act==="like"){ FS.mode="like"; FS.like=id; FS.lanes=[...LANES]; FS.preset=""; FS.must=[]; FS.hooksMin=0; FS.len="any"; FS.pace="any"; FS.series="any"; FS.award=false; $("#v-discover").innerHTML=""; dirty.add("discover"); location.hash="discover"; if(current==="discover") renderView("discover"); }
   if(act==="surprise"){ const l=findResults().slice(0,10); if(l.length) openBook(l[Math.floor(Math.random()*l.length)].b.id); }
+  if(act==="pclear"){ PQ.q = ""; PQ.all = false; const i = $("#p-q"); if(i){ i.value = ""; i.focus(); } renderPremise(); }
+  if(act==="pall"){ PQ.all = !PQ.all; renderPremise(); }
   if(act==="findall"){ FS.all=!FS.all; renderDiscoverResults(); }
   if(act==="bclear"){ Object.assign(BS,{q:"",lanes:[],len:"any",pace:"any",talk:"any",pov:"any",era:"any",series:"any",award:false,tags:[],hideShelf:false,limit:60}); renderBrowseControls(); renderBrowseResults(); }
   if(act==="bmore"){ BS.limit+=60; renderBrowseResults(); }
@@ -1717,6 +1801,7 @@ document.addEventListener("change", async e=>{
   if(id==="f-hooks"){ FS.hooksMin=+t.value; FS.preset=""; renderDiscoverResults(); return; }
   if(id==="f-like"){ FS.like=t.value; renderDiscoverResults(); return; }
   if(id==="f-award"){ FS.award=t.checked; renderDiscoverResults(); return; }
+  if(id==="p-read"){ PQ.read = t.checked; renderPremise(); return; }
   if(id==="f-conf"){ FS.conf=t.value; renderDiscoverResults(); return; }
   if(id==="sc-sort"){ SC.sort=t.value; SC.order=null; renderScores(); return; }
   if(id==="mb-sort"){ MB.sort=t.value; renderMyBooks(); return; }
@@ -1727,6 +1812,7 @@ document.addEventListener("change", async e=>{
   if(id==="b-hide"){ BS.hideShelf=t.checked; renderBrowseResults(); return; }
 });
 let qT, adjT;
+document.addEventListener("submit", e=>{ if(e.target.dataset && e.target.dataset.premise){ e.preventDefault(); const i = $("#p-q"); PQ.q = i ? i.value : ""; PQ.all = false; renderPremise(); if(i) i.blur(); const r = $("#p-results"); if(r && PQ.q.trim()) r.scrollIntoView({block:"start", behavior:"smooth"}); } });
 document.addEventListener("input", e=>{
   const t=e.target;
   if(t.id==="b-q"){ BS.q=t.value; BS.limit=60; clearTimeout(qT); qT=setTimeout(renderBrowseResults,120); }

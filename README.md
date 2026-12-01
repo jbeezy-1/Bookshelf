@@ -6,6 +6,7 @@ A free reading tracker with personal book recommendations.
 - Book covers from Open Library, with a generated cover when there isn't one. Covers can be turned off in Profile.
 - A page for every book: cover, details, "most like this", the rest of its series, more by the author, what saved friends thought, and links to find it at a library (Libby, WorldCat) or buy it (Bookshop.org). Each book page has its own shareable link.
 - Search from anywhere (press /), a bottom tab bar on phones, a cover-grid view, scores out of 100 (slider or typed; an "Edit your scores" page to adjust them all), light/dark/auto appearance.
+- "Describe what you want" on Discover: type a premise in your own words (a setting, a situation, a feel) and get catalog books that fit, matched offline against every description and leaning toward books you'd score high.
 - Discover moods that combine (pick "Dark and twisty" plus "Short enough for a flight"), a confidence filter (confident picks or long shots), "Because you loved…" rows on Home, and lists that skip repeats of the same author or series and start series at book 1.
 - Log reading by page number with quick +10/+25/+50 buttons, a reading-days calendar with streaks, and a series tracker.
 - Goodreads import also brings read counts, date added, reviews (as notes) and a favorites shelf; near-miss titles are offered as "Did you mean…?" on the Clean up page, which also catches missing dates, ratings and formats.
