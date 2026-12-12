@@ -23,7 +23,14 @@ const slug = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,""
 
 /* ---------- catalog ---------- */
 const BL = (typeof BLURBS==="object" && BLURBS) || {};
-const CAT = CATALOG_ROWS.map(([id,t,a,lane,sub,p,y,pov,era,talk,pace,series,tags,hook,set,aw,desc])=>({id,t,a,lane,sub,p,y,pov,era,talk,pace,series,tags:tags.split(" ").filter(Boolean),hook,set,aw,desc:desc||BL[id]||"",cat:true}));
+// Optional per-book fields kept in their own file (catalog-fields.js): sub-genre family, tone, audience,
+// plus any extra theme labels. Anything missing or malformed is ignored.
+const BF = (typeof BOOK_FIELDS==="object" && BOOK_FIELDS) || {};
+if(typeof EXTRA_TAGS==="object" && EXTRA_TAGS) for(const [k,v] of Object.entries(EXTRA_TAGS)) if(/^[a-z][a-z0-9]{0,23}$/.test(k) && typeof v==="string" && !TAGS[k]) TAGS[k] = v.slice(0,40);
+const bookFields = id => { const f = BF[id]; if(!f || typeof f!=="object") return {};
+  const o = {}; if(typeof f.fam==="string" && /^[a-z0-9-]{2,40}$/.test(f.fam)) o.fam = f.fam;
+  if(TONES.includes(f.tone)) o.tone = f.tone; if(AUDIENCES[f.aud]) o.aud = f.aud; return o; };
+const CAT = CATALOG_ROWS.map(([id,t,a,lane,sub,p,y,pov,era,talk,pace,series,tags,hook,set,aw,desc])=>({id,t,a,lane,sub,p,y,pov,era,talk,pace,series,tags:tags.split(" ").filter(Boolean),hook,set,aw,desc:desc||BL[id]||"",cat:true,...bookFields(id)}));
 const CATMAP = Object.fromEntries(CAT.map(b=>[b.id,b]));
 setTagWeights(CAT);
 const CATIDX = {}; CAT.forEach(b=>{ CATIDX[normT(b.t)+"|"+lastName(b.a)] = b; (CATIDX[normT(b.t)] ||= b); });
@@ -131,7 +138,7 @@ function recompute(){
   NEG = Object.entries(S.shelf).filter(([,e])=>e.st==="dnf"||e.st==="passed"||e.st==="want").map(([id,e])=>{ const b = book(id); if(!b) return null;
     if(e.st==="want"){ const stale = (e.skip||0)>=2 || (!q.has(id) && daysSince(e.at)>180); return stale ? {...b, id, st:"stale", r:MODEL.negRating.passed, w:0.12} : {...b, id, st:"want"}; }
     return {...b, id, st:e.st, r:e.st==="dnf"&&e.dr ? e.dr : MODEL.negRating[e.st], w:e.st==="dnf" && (e.pct||0)<25 ? 0.75 : MODEL.negWeight[e.st]}; }).filter(Boolean);
-  FIT = {}; SN = null;
+  FIT = {}; SN = null; RANKC = null;
   MODEL.active = S.tuned && S.tuned.weights ? S.tuned.weights : null;
   MODEL.noDislikes = !(S.calib && S.calib.dis);
   scheduleTuning();
@@ -155,7 +162,7 @@ function scheduleTuning(){
     if(current && VIEWS.includes(current) && !(document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName))) renderView(current);
   }, 1500);
 }
-function recomputeLight(){ const hl = halfLife(); RATED = RATED.map(b=>({...b, rw: ageWeight(ageYears(b), hl)})); FIT = {}; SN = null; }
+function recomputeLight(){ const hl = halfLife(); RATED = RATED.map(b=>({...b, rw: ageWeight(ageYears(b), hl)})); FIT = {}; SN = null; RANKC = null; }
 // Hide each rating in turn, predict it from the rest, and see how far off the model is.
 function looPreds(rated, extras){ return rated.map(r=>{ const o = rated.filter(x=>x!==r); return {r, p: fitFor(r, o, tasteProfile(o, extras), PREFS, NEG.filter(x=>x.id!==r.id)).pred}; }); }
 function calibrate(){
@@ -190,6 +197,29 @@ const applyCal = p => { const c = S.calib && S.calib.cal; return c ? Math.max(0.
 function fit(id){ if(!FIT[id]){ const b = book(id); const f = fitFor(b, RATED, TP, PREFS, NEG);
     if(S.calib && S.calib.cal){ const c = S.calib.cal; f.rawPred = f.pred; f.pred = applyCal(f.pred); f.score = c.mp + c.shift + c.slope*(f.score - c.mp); f.fit = fitFromStars(f.score); }
     FIT[id] = f; } return FIT[id]; }
+// Ranking scores are kept between visits (this browser only), so opening the app doesn't rescore every book
+// against every rating when nothing has changed. Anything that changes a prediction changes the signature.
+const RANK_KEY = "bookshelf-rank", RANK_V = "2026-12-12a";
+let RANKC = null, rankSaveT = null;
+function rankSig(){
+  const rw = new Map(RATED.map(b=>[b.id, Math.round((b.rw||1)*100)]));   // age weights drift daily; two decimals is plenty
+  const sh = Object.entries(S.shelf).map(([id,e])=>[id,e.st,e.r,e.dr,e.pr,e.why,e.pct,e.skip,e.at,rw.get(id)].join(":")).sort().join("|");
+  return RANK_V + ":" + CAT.length + ":" + hashN([sh, (S.queue||[]).join(","), JSON.stringify(PREFS), JSON.stringify(S.calib ? [S.calib.cal, S.calib.dis, S.calib.hl] : null),
+    JSON.stringify(MODEL.active), Object.keys(S.custom).length, Object.keys(TAGS).length].join("#"));
+}
+function loadRank(){
+  const sig = rankSig();
+  try{ const c = JSON.parse(localStorage.getItem(RANK_KEY)); if(c && c.sig===sig && c.s && typeof c.s==="object"){ RANKC = {sig, s:c.s}; return; } }catch(e){}
+  RANKC = {sig, s:{}};
+}
+function rank(id){
+  if(FIT[id]) return FIT[id].score;
+  if(!RANKC) loadRank();
+  const v = RANKC.s[id]; if(typeof v==="number") return v;
+  const sc = fit(id).score; RANKC.s[id] = Math.round(sc*1e4)/1e4;
+  clearTimeout(rankSaveT); rankSaveT = setTimeout(()=>{ try{ localStorage.setItem(RANK_KEY, JSON.stringify(RANKC)); }catch(e){} }, 800);
+  return sc;
+}
 // Where a predicted score would land among everything you've scored: "about your top 15%".
 function percentile(pred){ if(RATED.length<8) return null; const p = pt(pred); const above = RATED.filter(b=>pt(b.r)>p).length; return Math.max(1, Math.round((above + 0.5)/RATED.length*100)); }
 function pagesPerDay(){
@@ -231,15 +261,31 @@ function seriesBlocked(b){
   return earlier.some(x=>!["read","reading","dnf","passed"].includes(status(x.b.id)));
 }
 // Keep lists varied: the first time an author or series shows up it stays in place; repeats move down the list.
-function diversify(items, get=x=>x){
-  const seenA = new Set(), seenS = new Set(), first = [], later = [];
-  items.forEach(it=>{ const b = get(it), sk = (parseSeries(b.series)||{}).name || null;
-    if(seenA.has(b.a) || (sk && seenS.has(sk))) later.push(it); else { first.push(it); seenA.add(b.a); if(sk) seenS.add(sk); } });
+// famCap: in recommendation lists, no more than this many books from one sub-genre family before the repeats,
+// so a rom-com reader's top ten isn't all rom-coms. Left off for "most like this" lists, where sameness is the point.
+function diversify(items, get=x=>x, famCap=0){
+  const seenA = new Set(), seenS = new Set(), famN = {}, first = [], later = [];
+  items.forEach(it=>{ const b = get(it), sk = (parseSeries(b.series)||{}).name || null, fm = famCap ? subFamily(b) : null;
+    if(seenA.has(b.a) || (sk && seenS.has(sk)) || (fm && (famN[fm]||0)>=famCap)) later.push(it);
+    else { first.push(it); seenA.add(b.a); if(sk) seenS.add(sk); if(fm) famN[fm] = (famN[fm]||0)+1; } });
   return first.concat(later);
 }
+const FAM_CAP = 3;
+// Before you've scored a few books every pick ties, so take turns across genres rather than showing
+// whichever genre happens to come first in the catalog file.
+function spreadLanes(items, get=x=>x){
+  const by = new Map(); items.forEach(it=>{ const l = get(it).lane||""; if(!by.has(l)) by.set(l, []); by.get(l).push(it); });
+  const out = [], qs = [...by.values()]; let i = 0;
+  while(out.length<items.length){ const q = qs[i%qs.length]; if(q.length) out.push(q.shift()); i++; }
+  return out;
+}
+const fewRatings = () => RATED.length<3;
 const seriesNextAfter = id => { const p = parseSeries((CATMAP[id]||{}).series); return p ? seriesNext().find(x=>x.name===p.name) : null; };
 const hrs = p => p*1.5/60;
 const isSparse = b => !b.cat && (!b.lane || !b.pace || !b.talk || !b.pov || b.tags.length<2);
+// Well-known books (the quick-rate list) break ties while nothing's been scored, so a new reader sees familiar titles first.
+const knownRank = id => { const i = QUICK.indexOf(id); return i<0 ? 0 : 1; };
+const byScore = (a,c) => rank(c.id)-rank(a.id) || (fewRatings() ? knownRank(c.id)-knownRank(a.id) : 0);
 function candidates(){ return CAT.filter(b=>{ const s = status(b.id); return !s || s==="want"; }).concat(Object.values(S.custom).filter(b=>status(b.id)==="want")); }
 /* ---------- Up Next queue: your own ordered list of what to read next ---------- */
 const queue = () => (S.queue||[]).filter(id=>status(id)==="want" && book(id));
@@ -252,9 +298,9 @@ function qSkip(id){ const q = queue().filter(x=>x!==id); q.push(id); S.queue = q
 function upNext(){
   const q = queue(); if(q.length) return {b:book(q[0]), auto:false};
   const pool = candidates().filter(b=>(!PREFS.lanes.length || PREFS.lanes.includes(b.lane)) && (status(b.id)==="want" || !seriesBlocked(b)));
-  const want = pool.filter(b=>status(b.id)==="want").sort((a,c)=>fit(c.id).score-fit(a.id).score);
+  const want = pool.filter(b=>status(b.id)==="want").sort(byScore);
   if(want.length) return {b:want[0], auto:true, fromList:true};
-  pool.sort((a,c)=>fit(c.id).score-fit(a.id).score);
+  pool.sort(byScore);
   return pool[0] ? {b:pool[0], auto:true} : null;
 }
 
@@ -278,7 +324,7 @@ function whyLines(b){
   if(sn) out.push(sn.gap ? `Continues the ${sn.name} series: you've read up to ${sn.after.t}, and this is #${sn.k}.` : `Next in the ${sn.name} series, after ${sn.after.t}${entry(sn.after.id).r?` (${starTxt(entry(sn.after.id).r)})`:""}.`);
   if(RATED.length>=8 && (!status(b.id) || status(b.id)==="want")){ const pc = percentile(f.pred); if(pc!==null) out.push(pc<=50 ? `Predicted ${pt(f.pred)}, which would put it in about your top ${pc}% of books you've scored.` : `Predicted ${pt(f.pred)}, around the middle or lower half of what you've scored.`); }
   if(f.hooks.length) out.push(`Has ${f.hooks.length===1?"one":f.hooks.length} of the things you said hook you: ${f.hooks.map(h=>TAGS[h].toLowerCase()).join(", ")}.`);
-  const good = f.near.filter(x=>x.score>0.35 && x.r.r>=Math.max(4,(TP.raw||4))).slice(0,2);
+  const good = f.near.filter(x=>x.score>0.55 && x.r.r>=Math.max(4,(TP.raw||4))).slice(0,2);
   if(good.length) out.push(`Most like ${good.map(x=>`${x.r.t} (${starTxt(x.r.r)})`).join(" and ")}.`);
   if(f.author) out.push(`You've rated ${f.author.n} books by ${b.a}, averaging ${pt(f.author.avg)}${f.author.adj>=0.05?", so this one gets a boost":f.author.adj<=-0.05?", so this one is marked down a little":""}.`);
   if(f.acclaim>=0.05 && b.aw) out.push(`Award winner (${b.aw}).`);
@@ -517,7 +563,7 @@ function renderHome(){
   const reading = Object.entries(S.shelf).filter(([,e])=>e.st==="reading").map(([id])=>book(id)).filter(Boolean);
   const want = Object.entries(S.shelf).filter(([,e])=>e.st==="want").length;
   const nx = upNext();
-  const top = diversify(candidates().filter(b=>status(b.id)!=="want" && !seriesBlocked(b) && (!PREFS.lanes.length||PREFS.lanes.includes(b.lane))).sort((a,c)=>fit(c.id).score-fit(a.id).score).slice(0,60)).slice(0,5);
+  const top = homeTop();
   const rows = becauseRows(new Set(top.map(b=>b.id)));
   const sparse = Object.values(S.custom).filter(b=>status(b.id)==="read" && isSparse(b)).length;
   const shelf = [...read].sort((a,b)=>(b.r||0)-(a.r||0) || (b.p||0)-(a.p||0)).slice(0,40);
@@ -562,6 +608,20 @@ function renderHome(){
     <div class="block"><h2>What your ratings say</h2>${RATED.length>=3?`<ul class="insights">${insights().map(s=>`<li>${s}</li>`).join("")}</ul><p><a href="#taste">See every chart</a></p>`:`<p class="empty">Rate at least three books you've read and patterns in your taste show up here.</p>`}</div>
   </div>`;
 }
+// Top picks on Home: your genres, varied by author, series and sub-genre. With genres picked and enough scores,
+// the last slot goes to the best book from outside them when it's predicted at least your average.
+function homeTop(){
+  const pool = candidates().filter(b=>status(b.id)!=="want" && !seriesBlocked(b)).sort(byScore);
+  const inLane = b => !PREFS.lanes.length || PREFS.lanes.includes(b.lane);
+  let list = diversify(pool.filter(inLane).slice(0,60), x=>x, FAM_CAP);
+  if(fewRatings()) list = spreadLanes(list);
+  list = list.slice(0,5);
+  if(PREFS.lanes.length && RATED.length>=5 && list.length===5){
+    const out = pool.find(b=>!inLane(b) && !list.some(x=>x.a===b.a));
+    if(out && fit(out.id).pred >= (TP.raw||4)) list[4] = out;
+  }
+  return list;
+}
 function insights(){
   const out=[], avg=a=>a.reduce((s,b)=>s+b.r,0)/a.length;
   const withP = RATED.filter(b=>b.p);
@@ -586,19 +646,22 @@ function becauseRows(exclude){
   if(RATED.length<3) return [];
   const used = new Set(exclude), rows = [];
   const pool = candidates().filter(b=>!seriesBlocked(b));
-  const seeds = [...RATED].sort((a,b)=>(PREFS.favorites.includes(b.id)?1:0)-(PREFS.favorites.includes(a.id)?1:0) || b.r-a.r || (b.rw||1)-(a.rw||1)).filter(b=>b.r>=4.5);
+  // "Loved" is relative to how you score: your top fifth, at least a little above your average, and never more than 90 required.
+  const rs = RATED.map(b=>b.r).sort((a,b)=>b-a), q80 = rs[Math.floor(rs.length*0.2)] ?? 4.5;
+  const lovedCut = Math.min(4.5, Math.max(q80, (TP.raw||4)+0.2));
+  const seeds = [...RATED].sort((a,b)=>(PREFS.favorites.includes(b.id)?1:0)-(PREFS.favorites.includes(a.id)?1:0) || b.r-a.r || (b.rw||1)-(a.rw||1)).filter(b=>b.r>=lovedCut || PREFS.favorites.includes(b.id));
   const seenSeedAuthors = new Set();
   for(const sd of seeds){
     if(rows.length>=3) break; if(seenSeedAuthors.has(sd.a)) continue;
-    const picks = diversify(pool.filter(b=>!used.has(b.id) && b.a!==sd.a).map(b=>({b, k: similarity(b, sd)*0.7 + fit(b.id).fit/100*0.3})).sort((x,y)=>y.k-x.k).slice(0,40), x=>x.b).slice(0,8);
+    const picks = diversify(pool.filter(b=>!used.has(b.id) && b.a!==sd.a).map(b=>({b, k: similarity(b, sd)*0.7 + fitFromStars(rank(b.id))/100*0.3})).sort((x,y)=>y.k-x.k).slice(0,40), x=>x.b).slice(0,8);
     if(picks.length<4) continue;
     picks.forEach(x=>used.add(x.b.id)); seenSeedAuthors.add(sd.a);
     rows.push({title:`Because you loved ${sd.t}`, books:picks.map(x=>x.b)});
   }
   const auth = {}; RATED.forEach(b=>{ (auth[b.a] ||= []).push(b.r); });
-  const loved = Object.entries(auth).filter(([,r])=>r.length>=2 && r.reduce((a,c)=>a+c,0)/r.length>=4.2).map(([a])=>a);
+  const loved = Object.entries(auth).filter(([,r])=>r.length>=2 && r.reduce((a,c)=>a+c,0)/r.length>=Math.min(4.2, (TP.raw||4)+0.25)).map(([a])=>a);
   if(loved.length){
-    const books = diversify(pool.filter(b=>loved.includes(b.a) && !used.has(b.id)).sort((a,c)=>fit(c.id).score-fit(a.id).score)).slice(0,8);
+    const books = diversify(pool.filter(b=>loved.includes(b.a) && !used.has(b.id)).sort(byScore)).slice(0,8);
     if(books.length>=2) rows.push({title:"More from authors you rate highly", books});
   }
   return rows;
@@ -867,11 +930,12 @@ function findResults(){
     (!b.lane || lanes.includes(b.lane)) && inLen(b.p, FS.len) && (FS.pace==="any" || String(b.pace)===FS.pace) &&
     (FS.series==="any" || (FS.series==="standalone" ? (!b.series || /stands alone/.test(b.series)) : (b.series && !/stands alone/.test(b.series)))) &&
     FS.must.every(t=>b.tags.includes(t)) && (!FS.any.length || FS.any.some(t=>b.tags.includes(t))) && !FS.not.some(t=>b.tags.includes(t)) &&
-    fit(b.id).hooks.length>=FS.hooksMin && (!FS.award || b.aw) && (status(b.id)==="want" || !seriesBlocked(b)) &&
+    (!FS.hooksMin || fit(b.id).hooks.length>=FS.hooksMin) && (!FS.award || b.aw) && (status(b.id)==="want" || !seriesBlocked(b)) &&
     moodOK(b) && confOK(b));
-  list = list.map(b=>{ const f=fit(b.id); const sim = like ? similarity(b, like) : 0; return {b, key: like ? sim*0.7+(f.fit/100)*0.3 : f.score, sim}; });
-  list.sort((a,c)=>c.key-a.key);
-  list = diversify(list, x=>x.b);
+  list = list.map(b=>{ const sc = rank(b.id), sim = like ? similarity(b, like) : 0; return {b, key: like ? sim*0.7+(fitFromStars(sc)/100)*0.3 : sc, sim}; });
+  list.sort((a,c)=>c.key-a.key || (fewRatings() ? knownRank(c.b.id)-knownRank(a.b.id) : 0));
+  list = diversify(list, x=>x.b, like ? 0 : FAM_CAP);
+  if(!like && fewRatings()) list = spreadLanes(list.slice(0,60), x=>x.b).concat(list.slice(60));
   // A learning pick: about one in ten, a deliberate long shot the model knows little about, still predicted to be decent.
   if(FS.mode==="fit" && FS.conf!=="sure" && RATED.length>=8 && list.length>14){
     const lp = list.slice(12).find(x=>fit(x.b.id).conf==="low" && fit(x.b.id).pred >= (TP.raw||4) - 0.15 && status(x.b.id)!=="want");
@@ -937,7 +1001,7 @@ function premiseSearch(q, includeRead){
     return {b:d.b, rel:s, hit, tags}; }).filter(x=>x.rel>0);
   if(!includeRead) out = out.filter(x=>!["read","dnf","passed"].includes(status(x.b.id)));
   const max = Math.max(...out.map(x=>x.rel), 1e-9);
-  out = out.filter(x=>x.rel >= max*0.3).map(x=>({...x, key: x.rel/max*0.75 + (RATED.length ? fit(x.b.id).fit/100*0.25 : 0)}));
+  out = out.filter(x=>x.rel >= max*0.3).map(x=>({...x, key: x.rel/max*0.75 + (RATED.length ? fitFromStars(rank(x.b.id))/100*0.25 : 0)}));
   out.sort((a,c)=>c.key-a.key);
   // Words from the premise each book matched, in your own spelling.
   const orig = {}; String(q).toLowerCase().replace(/[^a-z0-9]+/g," ").split(" ").forEach(w=>{ if(w) orig[stemW(w)] ||= w; });
@@ -1046,7 +1110,7 @@ function browseSort(a,b){
     case "yearD": return b.y-a.y; case "yearA": return a.y-b.y;
     case "title": return a.t.replace(/^(The|A|An) /,"").localeCompare(b.t.replace(/^(The|A|An) /,""));
     case "author": return lastName(a.a).localeCompare(lastName(b.a));
-    default: return fit(b.id).score-fit(a.id).score;
+    default: return rank(b.id)-rank(a.id);
   }
 }
 function renderBrowseControls(){
@@ -1075,7 +1139,7 @@ function renderBrowseControls(){
 }
 function renderBrowseResults(){
   let list = CAT.filter(browseMatches).sort(browseSort);
-  if(BS.sort==="fit" && !BS.q.trim()) list = diversify(list);
+  if(BS.sort==="fit" && !BS.q.trim()) list = diversify(list, x=>x, BS.tags.length ? 0 : FAM_CAP);
   const n = ["len","pace","talk","pov","era","series"].filter(k=>BS[k]!=="any").length + BS.lanes.length + BS.tags.length + (BS.award?1:0) + (BS.hideShelf?1:0);
   const a = $("#b-active"); if(a) a.textContent = n ? `· ${n} active` : "";
   const el = $("#b-results"); if(!el) return;
@@ -1222,7 +1286,8 @@ function cleanupIssues(){
     nodate: read.filter(b=>!entry(b.id).fin),
     norate: read.filter(b=>!entry(b.id).r),
     nofmt: Object.entries(S.shelf).filter(([,e])=>["read","reading","dnf"].includes(e.st) && !e.fmt).map(([id])=>book(id)).filter(Boolean),
-    sparse: Object.values(S.custom).filter(b=>status(b.id)==="read" && isSparse(b))
+    // Books you scored furthest from your average teach the model the most, so they come first.
+    sparse: Object.values(S.custom).filter(b=>status(b.id)==="read" && isSparse(b)).sort((a,c)=>Math.abs((entry(c.id).r||TP.raw||4)-(TP.raw||4))-Math.abs((entry(a.id).r||TP.raw||4)-(TP.raw||4)))
   };
 }
 function renderCleanup(){
@@ -1292,10 +1357,16 @@ async function renderBook(id){
 }
 
 /* ---------- Quick rate ---------- */
-const QUICK = ["the-da-vinci-code--brown","gone-girl--flynn","the-girl-with-the-dragon-tattoo--larsson","the-silence-of-the-lambs--harris","jurassic-park--crichton","the-hunt-for-red-october--clancy","the-bourne-identity--ludlum","killing-floor--child","the-girl-on-the-train--hawkins","the-silent-patient--michaelides","the-firm--grisham","the-day-of-the-jackal--forsyth","the-spy-who-came-in-from-the-cold--carre","slow-horses--herron","i-am-pilgrim--hayes","and-then-there-were-none--christie","murder-on-the-orient-express--christie","the-thursday-murder-club--osman","the-martian--weir","project-hail-mary--weir","dune--herbert","ender-s-game--card","red-rising--brown","nineteen-eighty-four--orwell","the-hitchhiker-s-guide-to-the-galaxy--adams","ready-player-one--cline","dark-matter--crouch","the-three-body-problem--liu","the-handmaid-s-tale--atwood","fahrenheit-451--bradbury","the-hobbit--tolkien","the-fellowship-of-the-ring--tolkien","a-game-of-thrones--martin","the-name-of-the-wind--rothfuss","the-way-of-kings--sanderson","the-lies-of-locke-lamora--lynch","to-kill-a-mockingbird--lee","the-great-gatsby--fitzgerald","the-kite-runner--hosseini","where-the-crawdads-sing--owens","the-road--mccarthy","life-of-pi--martel","the-catcher-in-the-rye--salinger","the-midnight-library--haig","a-man-called-ove--backman","lessons-in-chemistry--garmus","all-the-light-we-cannot-see--doerr","the-nightingale--hannah","lonesome-dove--mcmurtry","the-help--stockett","shogun--clavell","the-shining--king","it--king","the-stand--king","sapiens--harari","unbroken--hillenbrand","into-thin-air--krakauer","educated--westover","the-boys-in-the-boat--brown","moneyball--lewis","born-a-crime--noah","the-devil-in-the-white-city--larson","in-cold-blood--capote","outliers--gladwell","atomic-habits--clear","killers-of-the-flower-moon--grann"].filter(id=>CATMAP[id]);
+const QUICK = ["the-da-vinci-code--brown","gone-girl--flynn","the-girl-with-the-dragon-tattoo--larsson","the-silence-of-the-lambs--harris","jurassic-park--crichton","the-hunt-for-red-october--clancy","the-bourne-identity--ludlum","killing-floor--child","the-girl-on-the-train--hawkins","the-silent-patient--michaelides","the-firm--grisham","the-day-of-the-jackal--forsyth","the-spy-who-came-in-from-the-cold--carre","slow-horses--herron","i-am-pilgrim--hayes","and-then-there-were-none--christie","murder-on-the-orient-express--christie","the-thursday-murder-club--osman","the-martian--weir","project-hail-mary--weir","dune--herbert","ender-s-game--card","red-rising--brown","nineteen-eighty-four--orwell","the-hitchhiker-s-guide-to-the-galaxy--adams","ready-player-one--cline","dark-matter--crouch","the-three-body-problem--liu","the-handmaid-s-tale--atwood","fahrenheit-451--bradbury","the-hobbit--tolkien","the-fellowship-of-the-ring--tolkien","a-game-of-thrones--martin","the-name-of-the-wind--rothfuss","the-way-of-kings--sanderson","the-lies-of-locke-lamora--lynch","to-kill-a-mockingbird--lee","the-great-gatsby--fitzgerald","the-kite-runner--hosseini","where-the-crawdads-sing--owens","the-road--mccarthy","life-of-pi--martel","the-catcher-in-the-rye--salinger","the-midnight-library--haig","a-man-called-ove--backman","lessons-in-chemistry--garmus","all-the-light-we-cannot-see--doerr","the-nightingale--hannah","lonesome-dove--mcmurtry","the-help--stockett","shogun--clavell","the-shining--king","it--king","the-stand--king","sapiens--harari","unbroken--hillenbrand","into-thin-air--krakauer","educated--westover","the-boys-in-the-boat--brown","moneyball--lewis","born-a-crime--noah","the-devil-in-the-white-city--larson","in-cold-blood--capote","outliers--gladwell","atomic-habits--clear","killers-of-the-flower-moon--grann",
+  "outlander--gabaldon","the-notebook--sparks","me-before-you--moyes","it-ends-with-us--hoover","beach-read--henry","the-hating-game--thorne","red-white-and-royal-blue--mcquiston","the-love-hypothesis--hazelwood","fourth-wing--yarros","a-court-of-thorns-and-roses--maas","the-duke-and-i--quinn","one-day--nicholls",
+  "the-hunger-games--collins","harry-potter-and-the-sorcerer-s-stone--rowling","the-fault-in-our-stars--green","divergent--roth","the-giver--lowry","the-outsiders--hinton","six-of-crows--bardugo","the-lightning-thief--riordan","a-good-girl-s-guide-to-murder--jackson","one-of-us-is-lying--mcmanus","the-hate-u-give--thomas","twilight--meyer",
+  "dracula--stoker","frankenstein--shelley","the-haunting-of-hill-house--jackson","mexican-gothic--moreno-garcia","pet-sematary--king","world-war-z--brooks","bird-box--malerman","the-exorcist--blatty",
+  "the-hound-of-the-baskervilles--doyle","the-big-sleep--chandler","in-the-woods--french","still-life--penny","the-name-of-the-wind--rothfuss","good-omens--pratchett","circe--miller","the-night-circus--morgenstern"].filter(id=>CATMAP[id]);
 function renderRate(){
   const lanes = S.profile.lanes||[];
-  const left = QUICK.filter(id=>!status(id) && !S.rateSkip.includes(id)).map(book).sort((a,b)=>(lanes.includes(b.lane)?1:0)-(lanes.includes(a.lane)?1:0));
+  const avail = QUICK.filter(id=>!status(id) && !S.rateSkip.includes(id)).map(book);
+  // Your genres first, then the rest; each part takes turns across genres so the first screen isn't all thrillers.
+  const left = spreadLanes(avail.filter(b=>lanes.includes(b.lane))).concat(spreadLanes(avail.filter(b=>!lanes.includes(b.lane))));
   const done = QUICK.filter(id=>status(id)==="read" && entry(id).r).length;
   const btn = (id,v,l) => `<button class="btn ghost" data-qr="${v}" data-id="${id}">${l}</button>`;
   $("#v-rate").innerHTML = `<div class="block"><div class="eyebrow">Quick start</div><h2>Rate books you've already read</h2>
