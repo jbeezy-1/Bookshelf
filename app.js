@@ -94,7 +94,7 @@ function cleanState(j){
 }
 let storageOK = true;
 function applyTheme(){ const t = S.profile.theme; if(t==="light"||t==="dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  const m = document.querySelector('meta[name="theme-color"]'); if(m){ const dark = t==="dark" || (t!=="light" && matchMedia("(prefers-color-scheme: dark)").matches); m.content = dark ? "#131816" : "#244A3F"; } }
+  const m = document.querySelector('meta[name="theme-color"]'); if(m){ const dark = t==="dark" || (t!=="light" && matchMedia("(prefers-color-scheme: dark)").matches); m.content = dark ? "#121512" : "#ECEAE4"; } }
 applyTheme();
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); storageOK = true; }catch(e){ storageOK = false; toast("Couldn't save in this browser. Download a backup from Profile so you don't lose changes."); } }
 const book = id => CATMAP[id] || S.custom[id];
@@ -857,18 +857,18 @@ document.addEventListener("keydown", e=>{ if($("#wrapped").hidden) return; if(e.
 async function wrappedImage(){
   const st = WR.stats, c = document.createElement("canvas"); c.width = 1080; c.height = 1920; const x = c.getContext("2d");
   try{ await document.fonts.ready; }catch(e){}
-  const g = x.createLinearGradient(0,0,1080,1920); g.addColorStop(0,"#1F4A3D"); g.addColorStop(0.55,"#244A3F"); g.addColorStop(1,"#9A6C14"); x.fillStyle = g; x.fillRect(0,0,1080,1920);
-  const serif = '"Young Serif", Georgia, serif', sans = 'Figtree, system-ui, sans-serif';
-  x.fillStyle = "#F6F8F4"; x.font = `600 44px ${sans}`; x.fillText(`${S.profile.name?S.profile.name+"'s":"My"} ${st.y} in books`.toUpperCase(), 90, 170);
+  const g = x.createLinearGradient(0,0,1080,1920); g.addColorStop(0,"#121512"); g.addColorStop(1,"#121512"); x.fillStyle = g; x.fillRect(0,0,1080,1920);
+  const serif = 'Newsreader, Georgia, serif', sans = '"Martian Mono", ui-monospace, monospace';
+  x.fillStyle = "#F2EBDA"; x.font = `600 44px ${sans}`; x.fillText(`${S.profile.name?S.profile.name+"'s":"My"} ${st.y} in books`.toUpperCase(), 90, 170);
   x.font = `140px ${serif}`; x.fillText(`${st.books.length} books`, 90, 360);
-  x.font = `600 54px ${sans}`; x.fillStyle = "#E0EDE6"; x.fillText(`${fmt(st.pages)} pages${st.avg?`  ·  ${pt(st.avg)} average`:""}`, 90, 450);
+  x.font = `600 54px ${sans}`; x.fillStyle = "#D9D3C3"; x.fillText(`${fmt(st.pages)} pages${st.avg?`  ·  ${pt(st.avg)} average`:""}`, 90, 450);
   let yy = 600;
-  if(st.persona && PERSONAS[st.persona]){ x.fillStyle = "#F2C76E"; x.font = `600 40px ${sans}`; x.fillText("READING PERSONALITY", 90, yy); x.fillStyle = "#F6F8F4"; x.font = `84px ${serif}`; x.fillText(PERSONAS[st.persona][0], 90, yy+100); yy += 220; }
-  if(st.lanes[0]){ x.fillStyle = "#F2C76E"; x.font = `600 40px ${sans}`; x.fillText("TOP GENRE", 90, yy); x.fillStyle = "#F6F8F4"; x.font = `84px ${serif}`; x.fillText(st.lanes[0][0], 90, yy+100); yy += 220; }
-  if(st.top.length){ x.fillStyle = "#F2C76E"; x.font = `600 40px ${sans}`; x.fillText(`TOP ${Math.min(5,st.top.length)}`, 90, yy); yy += 40;
-    st.top.slice(0,5).forEach((b,i)=>{ yy += 110; x.fillStyle = "#F6F8F4"; x.font = `64px ${serif}`; x.fillText(String(i+1), 90, yy);
-      let t = b.t; x.font = `600 50px ${sans}`; while(x.measureText(t).width > 700 && t.length>3) t = t.slice(0,-2); if(t!==b.t) t = t.trim()+"…"; x.fillText(t, 180, yy); x.fillStyle = "#E0EDE6"; x.fillText(starTxt(b.r), 900, yy); }); }
-  x.fillStyle = "#C3D6CE"; x.font = `500 36px ${sans}`; x.fillText("Made with Bookshelf", 90, 1830);
+  if(st.persona && PERSONAS[st.persona]){ x.fillStyle = "#FFB23E"; x.font = `600 40px ${sans}`; x.fillText("READING PERSONALITY", 90, yy); x.fillStyle = "#F2EBDA"; x.font = `84px ${serif}`; x.fillText(PERSONAS[st.persona][0], 90, yy+100); yy += 220; }
+  if(st.lanes[0]){ x.fillStyle = "#FFB23E"; x.font = `600 40px ${sans}`; x.fillText("TOP GENRE", 90, yy); x.fillStyle = "#F2EBDA"; x.font = `84px ${serif}`; x.fillText(st.lanes[0][0], 90, yy+100); yy += 220; }
+  if(st.top.length){ x.fillStyle = "#FFB23E"; x.font = `600 40px ${sans}`; x.fillText(`TOP ${Math.min(5,st.top.length)}`, 90, yy); yy += 40;
+    st.top.slice(0,5).forEach((b,i)=>{ yy += 110; x.fillStyle = "#F2EBDA"; x.font = `64px ${serif}`; x.fillText(String(i+1), 90, yy);
+      let t = b.t; x.font = `600 50px ${sans}`; while(x.measureText(t).width > 700 && t.length>3) t = t.slice(0,-2); if(t!==b.t) t = t.trim()+"…"; x.fillText(t, 180, yy); x.fillStyle = "#D9D3C3"; x.fillText(starTxt(b.r), 900, yy); }); }
+  x.fillStyle = "#8B9384"; x.font = `500 36px ${sans}`; x.fillText("Made with Bookshelf", 90, 1830);
   return new Promise(res=>c.toBlob(res, "image/png"));
 }
 async function saveWrapped(share){
