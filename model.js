@@ -29,6 +29,11 @@ const povClass = b => !b.pov ? null : (b.pov==="f"||b.pov==="m") ? "first" : (b.
 // A book can carry its own family in b.fam; otherwise it's worked out from its genre and sub-genre here.
 // Rules run in order; each tests "genre|sub-genre" in lower case. Anything unmatched keeps its own label.
 const FAMILY_RULES = [
+  [/graphic novel/,"graphic-novel"], [/poetry|poems/,"poetry"],
+  [/middle grade fantasy/,"middle-grade-fantasy"], [/middle grade (adventure|fiction)/,"middle-grade-adventure"],
+  [/^young adult\|.*thriller/,"ya-thriller"], [/^young adult\|.*romance/,"ya-romance"],
+  [/dark romance/,"dark-romance"], [/romantic suspense/,"romantic-suspense"], [/small[- ]town romance/,"small-town-romance"],
+  [/^horror\|.*slasher/,"slasher-horror"],
   [/romantasy/,"romantasy"], [/paranormal romance/,"paranormal-romance"], [/romantic comedy/,"romcom"],
   [/historical romance|regency/,"historical-romance"], [/sports romance/,"sports-romance"], [/romance|love story/,"contemporary-romance"],
   [/^young adult\|.*(dystop)/,"dystopian"], [/^young adult\|.*(fantasy|children)/,"ya-fantasy"], [/^young adult\|.*(mystery|suspense)/,"ya-mystery"],
