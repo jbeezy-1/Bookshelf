@@ -29,7 +29,7 @@ const BF = (typeof BOOK_FIELDS==="object" && BOOK_FIELDS) || {};
 if(typeof EXTRA_TAGS==="object" && EXTRA_TAGS) for(const [k,v] of Object.entries(EXTRA_TAGS)) if(/^[a-z][a-z0-9]{0,23}$/.test(k) && typeof v==="string" && !TAGS[k]) TAGS[k] = v.slice(0,40);
 const bookFields = id => { const f = BF[id]; if(!f || typeof f!=="object") return {};
   const o = {}; if(typeof f.fam==="string" && /^[a-z0-9-]{2,40}$/.test(f.fam)) o.fam = f.fam;
-  if(TONES.includes(f.tone)) o.tone = f.tone; if(AUDIENCES[f.aud]) o.aud = f.aud; return o; };
+  if(TONES.includes(f.tone)) o.tone = f.tone; if(AUDIENCES[f.aud]) o.aud = f.aud; if([1,2,3].includes(f.heat)) o.heat = f.heat; return o; };
 const CAT = CATALOG_ROWS.map(([id,t,a,lane,sub,p,y,pov,era,talk,pace,series,tags,hook,set,aw,desc])=>({id,t,a,lane,sub,p,y,pov,era,talk,pace,series,tags:tags.split(" ").filter(Boolean),hook,set,aw,desc:desc||BL[id]||"",cat:true,...bookFields(id)}));
 const CATMAP = Object.fromEntries(CAT.map(b=>[b.id,b]));
 setTagWeights(CAT);
@@ -898,7 +898,7 @@ function presets(){
 const MOODS = [
   ["m-cantput","Can't put it down",{pace:"3", any:["twists","catmouse","mystery","survival"]}],
   ["m-flight","Short enough for a flight",{len:"flight"}],
-  ["m-cozy","Cozy and comforting",{any:["funny","emotional","family"], not:["dark"]}],
+  ["m-cozy","Cozy and comforting",{tone:["cozy","warm"], not:["dark"]}],
   ["m-dark","Dark and twisty",{must:["dark"], any:["twists","catmouse","mystery"]}],
   ["m-epic","Big summer epic",{len:"long+", any:["epic","worldbuild","family"]}],
   ["m-ideas","Big ideas",{must:["ideas"]}],
@@ -909,7 +909,7 @@ const MOODS = [
 ];
 // Moods stack: pick two or more and a book has to fit all of them.
 const moodOK = b => FS.moods.every(k=>{ const m = (MOODS.find(x=>x[0]===k)||[])[2]; if(!m) return true;
-  return inLen(b.p, m.len||"any") && (!m.pace || String(b.pace)===m.pace) && (m.must||[]).every(t=>b.tags.includes(t)) && (!(m.any||[]).length || m.any.some(t=>b.tags.includes(t))) && !(m.not||[]).some(t=>b.tags.includes(t)); });
+  return inLen(b.p, m.len||"any") && (!m.tone || m.tone.includes(b.tone)) && (!m.pace || String(b.pace)===m.pace) && (m.must||[]).every(t=>b.tags.includes(t)) && (!(m.any||[]).length || m.any.some(t=>b.tags.includes(t))) && !(m.not||[]).some(t=>b.tags.includes(t)); });
 function toggleMood(k){
   const had = FS.moods.length; toggleIn(FS.moods, k);
   if(!had && FS.moods.length) FS.lanes = [...LANES];          // moods look across every genre
@@ -1008,16 +1008,173 @@ function premiseSearch(q, includeRead){
   out.forEach(x=>{ x.words = [...new Set(x.hit.map(t=>orig[t]||t))].slice(0,5); });
   return {list: diversify(out, x=>x.b), terms: raw};
 }
+/* ---------- Mood search: "cozy and short", "dark and fast", "funny YA, not too long" ----------
+   Reads mood words out of what you typed (tone, length, pace, audience, genre, heat, themes) using the
+   catalog-fields.js fields, and ranks what fits by the score you'd likely give it. Anything left over that
+   isn't a mood word ("a heist in Venice") still goes through the premise matcher above. All offline. */
+const MOOD_TONES = [   // [pattern, tones that fit (first is the closest), label, scary: horror, gothic or dark books only]
+  [/\b(cozy|cosy|comforting|comfort read|gentle|soothing|wholesome|feel[- ]?good|low[- ]stakes|snug)\b/, ["cozy","warm"], "Cozy"],
+  [/\b(warm|heart[- ]?warming|uplifting|hopeful|joyful|charming|upbeat|happy|light[- ]?hearted|light|easy|sweet)\b/, ["warm","cozy"], "Warm"],
+  [/\b(bittersweet|melancholy|melancholic|wistful|poignant|sad|tear[- ]?jerker|moving|heartbreaking|tender)\b/, ["bittersweet"], "Bittersweet"],
+  [/\b(scary|creepy|spooky|eerie|unsettling|terrifying|chilling)\b/, ["bleak","tense"], "Scary", true],
+  [/\b(tense|suspenseful|nail[- ]?biting|edge of (my|your) seat|thrilling|intense|gripping)\b/, ["tense"], "Tense"],
+  [/\b(dark|bleak|grim|gritty|brutal|disturbing|harrowing|twisted|depressing|heavy)\b/, ["bleak","tense"], "Dark"]
+];
+const MOOD_LEN = [     // [pattern, min pages, max pages, label]
+  [/\bunder (\d{2,4}) pages\b/, 0, null, null],
+  [/\b(one sitting|flight|plane|afternoon|tiny|very short)\b/, 0, 300, "Under 300 pages"],
+  [/\b(short|quick|novella|slim|brief|weekend|bite[- ]?sized)\b/, 0, 350, "Under 350 pages"],
+  [/\b(medium|mid[- ]length)\b/, 300, 500, "300–500 pages"],
+  [/\b(long|big|chunky|doorstop(per)?|immersive|sprawling|meaty|epic)\b/, 500, 1e9, "500+ pages"]
+];
+const MOOD_PACE = [
+  [/\b(fast|fast[- ]paced|page[- ]?turner|propulsive|pacy|action[- ]packed|bingeable|can'?t put (it )?down|unputdownable)\b/, 3, "Fast"],
+  [/\b(slow|slow[- ]paced|leisurely|meditative|quiet|unhurried|languid|literary pace)\b/, 1, "Slow"]
+];
+const MOOD_AUD = [
+  [/\b(ya|teen|teens|teenage|young adult)\b/, "ya", "Young adult"],
+  [/\b(middle[- ]grade|kids?|children'?s?|for (my )?(son|daughter|kid))\b/, "mg", "Middle grade"],
+  [/\b(adult|grown[- ]?up)\b/, "adult", "Adult"]
+];
+const MOOD_HEAT = [
+  [/\b(sweet romance|clean romance|clean|closed[- ]door|no spice|not spicy|chaste)\b/, [1], "Sweet (no spice)"],
+  [/\b(steamy|smutty|smut|explicit|very spicy)\b/, [3], "Steamy"],
+  [/\b(spicy|spice|sexy)\b/, [2,3], "Spicy"]
+];
+const MOOD_LANE = [
+  [/\b(thrillers?)\b/, "Thriller"], [/\b(myster(y|ies)|whodunnits?|whodunits?|detective)\b/, "Mystery"], [/\b(sci[- ]?fi|science fiction|scifi)\b/, "Sci-fi"],
+  [/\b(fantasy|fantasies)\b/, "Fantasy"], [/\b(literary|literary fiction)\b/, "Literary"], [/\b(historical|historical fiction)\b/, "Historical"],
+  [/\b(horror)\b/, "Horror"], [/\b(romances?|love stor(y|ies))\b/, "Romance"], [/\b(non[- ]?fiction|true stor(y|ies)|memoirs?)\b/, "Nonfiction"]
+];
+// Sub-genre families people name in words; anything else matches a family's own name ("space opera", "true crime").
+const FAM_ALIAS = {"rom com":"romcom","romcom":"romcom","romantic comedy":"romcom","cozy mystery":"cozy-mystery","cosy mystery":"cozy-mystery","cozy mysteries":"cozy-mystery",
+  "spy novel":"spy-thriller|classic-spy","spy thriller":"spy-thriller|classic-spy","spy":"spy-thriller|classic-spy","psychological thriller":"psych-suspense","domestic thriller":"psych-suspense",
+  "noir":"crime-noir","hard sci fi":"hard-sf","hard sf":"hard-sf","ghost story":"ghost-haunted","haunted house":"ghost-haunted","courtroom":"legal","legal thriller":"legal",
+  "fairy tale":"myth-fairytale","retelling":"myth-fairytale","small town romance":"small-town-romance","sports romance":"sports-romance"};
+// Theme words: every theme's own label ("found family", "enemies to lovers") plus a few everyday ones.
+const MOOD_TAGWORDS = {funny:"funny",hilarious:"funny",humor:"funny",humour:"funny",witty:"funny","laugh out loud":"funny",laugh:"funny",twisty:"twists",twists:"twists","plot twist":"twists",
+  romantic:"romance",magical:"magic","slow burn":"slowburn",heist:"heist",revenge:"revenge",survival:"survival",gothic:"gothic",epic:"epic","true story":"truestory","dark academia":"academy"};
+const MOOD_NEG = /\b(?:not|no|nothing|never|without|avoid|skip|less|but not|isn'?t|not too|not very|not overly|not that)\s+(?:too |very |overly |that |much |a |any )?([a-z'-]+)/g;
+const MOOD_FILLER = new Set("and or but with plus also please give me i want need something anything book books read reads novel novels story stories kind sort of really very bit little pretty quite that feels feel vibe vibes mood one ones".split(" "));
+const moodClean = q => " "+String(q||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[’‘]/g,"'").replace(/[^a-z0-9' -]+/g," ").replace(/\s+/g," ")+" ";
+function famPhrases(){
+  if(famPhrases.c) return famPhrases.c;
+  const fams = new Set(CAT.map(b=>b.fam).filter(Boolean)), out = [];
+  Object.entries(FAM_ALIAS).forEach(([p,f])=>{ const fs = f.split("|").filter(x=>fams.has(x)); if(fs.length) out.push([p, fs]); });
+  fams.forEach(f=>{ const p = f.replace(/-/g," "); if(p.includes(" ") && !FAM_ALIAS[p]) out.push([p,[f]]); });
+  return famPhrases.c = out.sort((a,b)=>b[0].length-a[0].length);
+}
+function tagPhrases(){
+  if(tagPhrases.c) return tagPhrases.c;
+  const out = Object.entries(MOOD_TAGWORDS).filter(([,t])=>TAGS[t]);
+  Object.entries(TAGS).forEach(([k,l])=>{ const p = moodClean(l).trim();   // "Dark" is a tone here, not a theme
+    if(p.length>3 && !MOOD_TAGWORDS[p] && !MOOD_TONES.some(([re])=>re.test(" "+p+" "))) out.push([p,k]); });
+  return tagPhrases.c = out.sort((a,b)=>b[0].length-a[0].length);
+}
+// "found family" also matches "found-family"; words are escaped so labels like "Cat-and-mouse" are safe.
+const phraseRe = (p, tail="") => new RegExp("\\b"+p.split(/[- ]+/).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("[- ]?")+tail+"\\b");
+// Turn a query into mood facets. Each facet keeps the words it came from, so it can be shown and removed.
+function parseMood(q){
+  let s = moodClean(q); const F = [];
+  const take = (re, fn) => { re.lastIndex = 0; let m; const g = new RegExp(re.source, "g");
+    while((m = g.exec(s))){ const r = fn(m); if(r === false) continue; F.push({...r, src:m[0].trim()}); s = s.slice(0,m.index)+" ".repeat(m[0].length)+s.slice(m.index+m[0].length); g.lastIndex = m.index+m[0].length; } };
+  // "not too dark", "nothing sad", "no romance": the word after a negation is something to avoid.
+  take(MOOD_NEG, m=>{ const w = " "+m[1]+" ";
+    const t = MOOD_TONES.find(([re])=>re.test(w)); if(t) return {k:"notone", tones:t[1][0]==="cozy"||t[1][0]==="warm" ? t[1] : [t[1][0]], label:"Not "+t[2].toLowerCase()};
+    if(/\b(long|big|chunky|doorstop)\b/.test(w)) return {k:"len", min:0, max:500, label:"Not too long"};
+    if(/\b(short)\b/.test(w)) return {k:"len", min:300, max:1e9, label:"Not too short"};
+    if(/\b(slow)\b/.test(w)) return {k:"pace", pace:[2,3], label:"Not slow"};
+    if(/\b(romance|romantic|love)\b/.test(w)) return {k:"notag", tags:["romance"], lanes:["Romance"], label:"No romance"};
+    if(/\b(spice|spicy|smut|sex)\b/.test(w)) return {k:"heat", heat:[1], allowNone:true, label:"No spice"};
+    const ln = MOOD_LANE.find(([re])=>re.test(w)); if(ln) return {k:"notag", tags:[], lanes:[ln[1]], label:"No "+ln[1].toLowerCase()};
+    const tg = tagPhrases().find(([p])=>w.includes(" "+p+" ")); if(tg) return {k:"notag", tags:[tg[1]], label:"No "+TAGS[tg[1]].toLowerCase()};
+    return false; });
+  // Heat and named sub-genres first, since they contain mood words ("sweet romance", "cozy mystery").
+  MOOD_HEAT.forEach(([re,h,l])=>take(re, ()=>({k:"heat", heat:h, label:l})));
+  famPhrases().forEach(([p,fs])=>take(phraseRe(p, "s?"), ()=>({k:"fam", fams:fs, label:p.replace(/^./,c=>c.toUpperCase())})));
+  MOOD_LEN.forEach(([re,min,max,l])=>take(re, m=>max===null ? {k:"len", min:0, max:+m[1], label:`Under ${m[1]} pages`} : {k:"len", min, max, label:l}));
+  MOOD_PACE.forEach(([re,p,l])=>take(re, ()=>({k:"pace", pace:[p], label:l})));
+  MOOD_AUD.forEach(([re,a,l])=>take(re, ()=>({k:"aud", aud:a, label:l})));
+  tagPhrases().forEach(([p,t])=>take(phraseRe(p), ()=>({k:"tag", tags:[t], label: MOOD_TAGWORDS[p] ? p.replace(/^./,c=>c.toUpperCase()) : TAGS[t]})));
+  MOOD_TONES.forEach(([re,t,l,scary])=>take(re, ()=>({k:"tone", tones:t, label:l, scary:!!scary})));
+  MOOD_LANE.forEach(([re,l])=>take(re, ()=>({k:"lane", lane:l, label:l})));
+  const rest = s.split(" ").filter(w=>w && !MOOD_FILLER.has(w) && !STOP.has(w) && !/^\d+$/.test(w)).join(" ");
+  return {facets:F, rest};
+}
+// Does a book fit one facet? Facets of the same kind combine with "or" ("cozy or warm"), different kinds with "and".
+function moodFits(b, f){
+  switch(f.k){
+    case "tone": return f.tones.includes(b.tone) && (!f.scary || b.lane==="Horror" || b.tags.includes("gothic"));
+    case "notone": return !b.tone || !f.tones.includes(b.tone);
+    case "len": return !!b.p && b.p>=f.min && b.p<f.max;
+    case "pace": return f.pace.includes(b.pace);
+    case "aud": return (b.aud || (b.lane==="Young adult" ? "ya" : "adult"))===f.aud;
+    case "heat": return f.heat.includes(b.heat) || (f.allowNone && !b.heat);
+    case "fam": return f.fams.includes(b.fam || subFamily(b));
+    case "lane": return b.lane===f.lane || (f.lane==="Romance" && !!b.heat);
+    case "tag": return f.tags.some(t=>b.tags.includes(t));
+    case "notag": return !f.tags.some(t=>b.tags.includes(t)) && !(f.lanes||[]).includes(b.lane);
+  }
+  return true;
+}
+function moodOkAll(b, facets){
+  const by = {}; facets.forEach(f=>(by[f.k] ||= []).push(f));
+  return Object.entries(by).every(([k,fs])=> k==="notone"||k==="notag" ? fs.every(f=>moodFits(b,f)) : fs.some(f=>moodFits(b,f)));
+}
+// When too few books fit everything, let go of the least central parts first.
+const MOOD_LOOSEN = ["pace","tag","heat","len"];
+const MOOD_NAMES = {pace:"pace", tag:"theme", heat:"heat", len:"length"};
+function moodSearch(q, includeRead){
+  const {facets, rest} = parseMood(q);
+  if(!facets.length) return {...premiseSearch(q, includeRead), facets, rest, loosened:[]};
+  let pool;
+  if(rest){ const p = premiseSearch(rest, includeRead); pool = p.list.map(x=>({...x})); }
+  else pool = (includeRead ? CAT.concat(Object.values(S.custom)) : candidates()).filter(b=>status(b.id)==="want" || !seriesBlocked(b)).map(b=>({b, hit:[], tags:[], words:[]}));
+  let use = facets, loosened = [];
+  const fitsN = fs => pool.filter(x=>moodOkAll(x.b, fs));
+  let out = fitsN(use);
+  for(const k of MOOD_LOOSEN){ if(out.length>=8) break; if(!use.some(f=>f.k===k)) continue;
+    const next = use.filter(f=>f.k!==k), o2 = fitsN(next); if(o2.length>out.length){ use = next; out = o2; loosened.push(MOOD_NAMES[k]); } }
+  // Closest tone first ("cozy" before "warm" when you asked for cozy), then the score you'd likely give it.
+  const tf = facets.filter(f=>f.k==="tone"), lanes = facets.filter(f=>f.k==="lane"), tagF = facets.filter(f=>f.k==="tag");
+  out = out.map(x=>{ const b = x.b, sc = RATED.length ? fitFromStars(rank(b.id))/100 : 0.5;
+    const near = tf.length ? tf.some(f=>f.tones[0]===b.tone) ? 0.03 : 0 : 0;
+    const tagHit = tagF.filter(f=>moodFits(b,f)).length*0.03, partial = facets.filter(f=>!use.includes(f) && moodFits(b,f)).length*0.04;
+    const key = (rest ? x.key*0.6 + sc*0.4 : sc) + near + tagHit + partial;
+    return {...x, key, why: moodWhy(b, facets)}; });
+  out.sort((a,c)=>c.key-a.key || (fewRatings() ? knownRank(c.b.id)-knownRank(a.b.id) : 0));
+  const famAsked = facets.some(f=>f.k==="fam");
+  let list = diversify(out, x=>x.b, famAsked ? 0 : FAM_CAP);
+  if(!rest && fewRatings() && !lanes.length && !famAsked) list = spreadLanes(list.slice(0,60), x=>x.b).concat(list.slice(60));
+  return {list, facets, rest, loosened};
+}
+const TONE_WORD = {cozy:"Cozy", warm:"Warm", bittersweet:"Bittersweet", tense:"Tense", bleak:"Dark"};
+function moodWhy(b, facets){
+  const ks = new Set(facets.map(f=>f.k)), out = [];
+  if((ks.has("tone")||ks.has("notone")) && b.tone) out.push(TONE_WORD[b.tone]);
+  if(ks.has("pace") && b.pace) out.push(["","Slow","Steady","Fast"][b.pace]+" pace");
+  if(ks.has("heat") && b.heat) out.push(["","Sweet","Some spice","Steamy"][b.heat]);
+  facets.filter(f=>f.k==="tag" && moodFits(b,f)).forEach(f=>out.push(TAGS[f.tags[0]]));
+  return out.join(" · ");
+}
+// Take one facet's words out of the query (the × on a "Reading this as" chip).
+const dropMoodWords = (q, src) => String(q).replace(new RegExp(src.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"), "i"), " ")
+  .replace(/\s*,\s*(,\s*)+/g,", ").replace(/\b(and|or|but)\s+(and|or|but)\b/gi,"$1").replace(/^[\s,]*((and|or|but)\s+)?|[\s,]*(\s(and|or|but))?[\s,]*$/gi,"").replace(/\s{2,}/g," ").trim();
 const PQ = (()=>{ try{ return JSON.parse(localStorage.getItem("bookshelf-premise"))||{q:"", read:false, all:false}; }catch(e){ return {q:"", read:false, all:false}; } })();
-const PREMISE_EX = ["A spy thriller in Cold War Berlin","A heist crew in a fantasy city","Survival in the Arctic","A small-town baseball story","A courtroom drama with a twist","Space exploration and first contact","A haunted house in the countryside","True story of a disaster at sea"];
+const PREMISE_EX = ["Cozy and short","Dark and fast","Bittersweet, not too long","Funny YA","Spicy rom-com","A spy thriller in Cold War Berlin","A heist crew in a fantasy city","Survival in the Arctic","A haunted house in the countryside","True story of a disaster at sea"];
 function renderPremise(){
   const el = $("#p-results"); if(!el) return;
   try{ localStorage.setItem("bookshelf-premise", JSON.stringify(PQ)); }catch(e){}
   if(!PQ.q.trim()){ el.innerHTML = `<div class="chips">${PREMISE_EX.map(x=>`<button class="chip" data-pex="${esc(x)}">${esc(x)}</button>`).join("")}</div>`; return; }
-  const {list} = premiseSearch(PQ.q, PQ.read), show = PQ.all ? list.slice(0,40) : list.slice(0,10);
-  el.innerHTML = `<div class="resultbar"><h3>${list.length?`${list.length} book${list.length===1?"":"s"} fit “${esc(PQ.q.trim().slice(0,60))}”`:"No close matches"}</h3><span class="actions"><label class="check"><input type="checkbox" id="p-read"${PQ.read?" checked":""}> Include books I've read</label><button class="btn quiet" data-act="pclear">Clear</button></span></div>
-    ${list.length?`<p class="muted small">Best matches first, nudged toward books you'd likely score high. Open one to see why it fits you.</p><ul class="books">${show.map((x,i)=>bookCard(x.b,{ctx:"prem", rank:i+1, note: x.words.length ? "Matches: "+x.words.join(", ") : x.tags.length ? "Matches: "+x.tags.map(t=>TAGS[t].toLowerCase()).join(", ") : ""})).join("")}</ul>${list.length>10?`<button class="btn ghost" data-act="pall">${PQ.all?"Show top 10":"Show more"}</button>`:""}`
-      :`<p class="empty">Nothing in the catalog matches those words. Try describing it differently: a setting (“Montana”, “1920s Paris”), a situation (“trapped”, “heist”) or a feel (“funny”, “dark”).</p>`}`;
+  const {list, facets, rest, loosened} = moodSearch(PQ.q, PQ.read), show = PQ.all ? list.slice(0,40) : list.slice(0,10);
+  const mood = facets.length>0;
+  const readAs = mood ? `<div class="moodread"><span class="muted small">Reading this as</span> ${facets.map((f,i)=>`<button class="chip" data-mdrop="${i}" aria-label="Remove ${esc(f.label)}">${esc(f.label)} <span aria-hidden="true">×</span></button>`).join(" ")}${rest?` <span class="muted small">+ “${esc(rest.slice(0,40))}”</span>`:""}</div>` : "";
+  const lede = !mood ? "Best matches first, nudged toward books you'd likely score high. Open one to see why it fits you."
+    : (rest ? "Books that fit the mood and match your other words, nudged toward ones you'd likely score high." : RATED.length ? "Everything that fits the mood, ranked by the score you'd likely give it." : "Everything that fits the mood. Score a few books you've read and these get ranked for you.")
+      + (loosened.length ? ` Only a few books fit all of it, so some of these miss on ${loosened.join(" or ")}.` : "");
+  el.innerHTML = `${readAs}<div class="resultbar"><h3>${list.length?`${list.length} book${list.length===1?"":"s"} fit “${esc(PQ.q.trim().slice(0,60))}”`:"No close matches"}</h3><span class="actions"><label class="check"><input type="checkbox" id="p-read"${PQ.read?" checked":""}> Include books I've read</label><button class="btn quiet" data-act="pclear">Clear</button></span></div>
+    ${list.length?`<p class="muted small">${lede}</p><ul class="books">${show.map((x,i)=>bookCard(x.b,{ctx:"prem", rank:i+1, note: x.why ? x.why : x.words.length ? "Matches: "+x.words.join(", ") : x.tags.length ? "Matches: "+x.tags.map(t=>TAGS[t].toLowerCase()).join(", ") : ""})).join("")}</ul>${list.length>10?`<button class="btn ghost" data-act="pall">${PQ.all?"Show top 10":"Show more"}</button>`:""}`
+      :`<p class="empty">Nothing in the catalog matches that. Try a mood (“cozy and short”, “dark and fast”), a setting (“Montana”, “1920s Paris”) or a situation (“trapped”, “heist”).</p>`}`;
 }
 function renderDiscoverControls(){
   const tagOpts = ["narrator","catmouse","twists","underdog","mystery","spy","time","heist","war","academy","worldbuild","science","funny","emotional","epic","truestory","sports","space"];
@@ -1026,8 +1183,8 @@ function renderDiscoverControls(){
   <div class="block"><div class="eyebrow">Discover</div><h2>What are you in the mood for?</h2>
     <p class="lede">Ranked by the score you'd likely give each one, out of 100: how you scored the books most like it, plus a boost for what you said hooks you. ${RATED.length<5?"Rate more of what you've read and this gets sharper.":""}</p></div>
   <div class="panel block" id="premise"><h3>Describe what you want</h3>
-    <p class="muted small">Type a premise in your own words: a setting, a situation, a kind of character, a feel. Bookshelf finds books that fit and leans toward ones you'd score high.</p>
-    <form class="premform" data-premise="1"><input type="search" id="p-q" value="${esc(PQ.q)}" placeholder="e.g. a con artist in 1920s New York, or a crew stranded on a frozen planet" aria-label="Describe the book you want" enterkeyhint="search"><button class="btn" type="submit">Find books</button></form>
+    <p class="muted small">Type a mood (“cozy and short”, “dark and fast”, “funny YA, not too long”) or a premise in your own words: a setting, a situation, a kind of character. Bookshelf finds books that fit and leans toward ones you'd score high.</p>
+    <form class="premform" data-premise="1"><input type="search" id="p-q" value="${esc(PQ.q)}" placeholder="e.g. cozy and short, or a con artist in 1920s New York" aria-label="Describe the book you want" enterkeyhint="search"><button class="btn" type="submit">Find books</button></form>
     <div id="p-results"></div></div>
   <div class="panel controls">
     <div class="ctrl"><span class="lbl">Moods <span class="muted">· pick one or combine a few</span></span><div class="chips">${MOODS.map(([k,l])=>`<button class="chip" data-mood="${k}" aria-pressed="${FS.moods.includes(k)}">${esc(l)}</button>`).join("")}${FS.moods.length?`<button class="chip quietchip" data-mood="__clear">Clear moods</button>`:""}</div></div>
@@ -1755,6 +1912,7 @@ document.addEventListener("click", e=>{
   if(d.qtag){ const b=book(d.id); toggleIn(b.tags, d.qtag, 5); save(); changed(); return; }
   // discover
   if(d.preset){ applyPreset(FS.preset===d.preset && d.preset!=="best" ? "best" : d.preset); renderDiscoverControls(); renderDiscoverResults(); return; }
+  if(d.mdrop!==undefined){ const f = parseMood(PQ.q).facets[+d.mdrop]; if(f){ PQ.q = dropMoodWords(PQ.q, f.src); PQ.all = false; const i = $("#p-q"); if(i) i.value = PQ.q; renderPremise(); } return; }
   if(d.pex){ PQ.q = d.pex; PQ.all = false; const i = $("#p-q"); if(i) i.value = d.pex; renderPremise(); return; }
   if(d.mood){ if(d.mood==="__clear"){ FS.moods = []; if(FS.preset==="best") FS.lanes = null; } else toggleMood(d.mood); renderDiscoverControls(); renderDiscoverResults(); return; }
   if(d.fmode){ FS.mode=d.fmode; FS.preset=""; if(d.fmode==="like" && !FS.like){ const r=readBooks()[0]; if(r) FS.like=r.id; } renderDiscoverControls(); renderDiscoverResults(); return; }
