@@ -24,13 +24,94 @@ const LEN_BUCKETS = [["Under 300",0,300],["300–399",300,400],["400–499",400,
 const lenIdx = p => p ? LEN_BUCKETS.findIndex(([,lo,hi])=>p>=lo&&p<hi) : -1;
 const povClass = b => !b.pov ? null : (b.pov==="f"||b.pov==="m") ? "first" : (b.pov==="t"||b.pov==="r") ? "third" : "other";
 
+// Sub-genre families: the catalog has hundreds of sub-genre labels, most used once, so they're grouped into
+// families that can be matched ("Cold War spy" and "Spy literary" are one family, "Action thriller" another).
+// A book can carry its own family in b.fam; otherwise it's worked out from its genre and sub-genre here.
+// Rules run in order; each tests "genre|sub-genre" in lower case. Anything unmatched keeps its own label.
+const FAMILY_RULES = [
+  [/graphic novel/,"graphic-novel"], [/poetry|poems/,"poetry"],
+  [/middle grade fantasy/,"middle-grade-fantasy"], [/middle grade (adventure|fiction)/,"middle-grade-adventure"],
+  [/^young adult\|.*thriller/,"ya-thriller"], [/^young adult\|.*romance/,"ya-romance"],
+  [/dark romance/,"dark-romance"], [/romantic suspense/,"romantic-suspense"], [/small[- ]town romance/,"small-town-romance"],
+  [/^horror\|.*slasher/,"slasher-horror"],
+  [/romantasy/,"romantasy"], [/paranormal romance/,"paranormal-romance"], [/romantic comedy/,"romcom"],
+  [/historical romance|regency/,"historical-romance"], [/sports romance/,"sports-romance"], [/romance|love story/,"contemporary-romance"],
+  [/^young adult\|.*(dystop)/,"dystopian"], [/^young adult\|.*(fantasy|children)/,"ya-fantasy"], [/^young adult\|.*(mystery|suspense)/,"ya-mystery"],
+  [/^young adult\|.*(sci-fi)/,"ya-sci-fi"], [/^young adult\|/,"ya-contemporary"],
+  [/cozy (mystery|classic|police|historical|spy)|village mystery/,"cozy-mystery"], [/cozy/,"cozy-speculative"],
+  [/^horror\|.*(haunted|ghost)/,"ghost-haunted"], [/^horror\|.*(cosmic|folk|portal|fairy-tale|weird|j-horror)/,"cosmic-folk-horror"],
+  [/^horror\|.*(slasher|body|creature|home invasion|survival|zombie|vampire|sci-fi|apocalyptic)/,"monster-survival-horror"],
+  [/^horror\|.*(psychological|literary|experimental|possession|novella|short)/,"psychological-horror"],
+  [/^horror\|.*(gothic)/,"gothic"], [/^horror\|/,"supernatural-horror"],
+  [/gothic (suspense|mystery|classic|historical|novella)|southern gothic|^literary\|gothic/,"gothic"],
+  [/cold war|literary spy|spy literary|ww(i\/wwii|ii) spy|spy epic|spy satire|spy stories|spy mystery|espionage history/,"classic-spy"],
+  [/spy|espionage/,"spy-thriller"],
+  [/legal|courtroom/,"legal"],
+  [/comic (mystery|whodunit|crime|heist|noir|thriller)|crime comedy|hardboiled comedy|crime satire|^thriller\|dark comedy/,"comic-crime"],
+  [/epistolary mystery/,"literary-mystery"], [/^thriller\|.*(sci-fi thriller|time-loop)/,"near-future-tech"], [/publishing thriller/,"psych-suspense"],
+  [/heist|con thriller|caper/,"heist"],
+  [/^(thriller|mystery)\|.*(historical|victorian sensation)/,"historical-mystery"],
+  [/^(thriller|literary)\|.*(psychological|domestic suspense|suspense|kidnapping|gothic thriller)/,"psych-suspense"],
+  [/^mystery\|.*(psychological)/,"psych-suspense"],
+  [/techno|military thriller|political (thriller|crime)|geopolitical|conspiracy|bioterror|medical thriller|eco-thriller|climate thriller/,"techno-political"],
+  [/^thriller\|.*(action|mercenary|manhunt|adventure|survival|wilderness|disaster|ww(i|ii) (action|thriller))/,"action-thriller"],
+  [/police|procedural|nordic noir|rural (mystery|noir)|native american mystery|western mystery|outdoor mystery/,"police-procedural"],
+  [/whodunit|classic detective|classic mystery|puzzle|locked-room|japanese|victorian detective|^mystery\|classic stories|impostor/,"classic-whodunit"],
+  [/literary (mystery|detective|crime|thriller)|mystery and coming|^literary\|crime novel/,"literary-mystery"],
+  [/sci-fi mystery|alternate-history noir|weird police|time-loop mystery|utopian mystery|space mystery|fantasy mystery|court mystery|pre-apocalyptic/,"speculative-mystery"],
+  [/^(thriller|mystery)\|.*(noir|crime|hardboiled|private eye|mystery thriller|suspense|sports mystery)/,"crime-noir"],
+  [/military sci-fi/,"military-sf"], [/space opera|space adventure|planetary romance|far-future|classic space/,"space-opera"],
+  [/^sci-fi\|.*(hard sci-fi|first contact|planetary|ecological|singularity|linguistic|anthropological)/,"hard-sf"],
+  [/dystop|post-apocalyptic|apocalyptic|climate|dying earth|^sci-fi\|disaster/,"dystopian"],
+  [/time-|time thriller|multiverse|parallel|mind-bending/,"time-multiverse"],
+  [/^sci-fi\|.*(cyberpunk|biopunk|digital|near-future|techno|memory|paranoid|thriller)/,"near-future-tech"],
+  [/^sci-fi\|.*(comic|satire)/,"comic-sf"], [/^sci-fi\|/,"literary-sf"],
+  [/grimdark|dark fantasy|dark fairy/,"grimdark"], [/fantasy western|dark fantasy western|grimdark western|western horror/,"weird-western"],
+  [/comic fantasy|comic adventure|picaresque|comic dark/,"comic-fantasy"],
+  [/academy|dark academia/,"academy-fantasy"],
+  [/myth|arthurian|fairy|norse retelling|mock history/,"myth-fairytale"],
+  [/^fantasy\|.*(urban|portal|science fantasy|steampunk|litrpg|progression|superhero|gangster)/,"urban-portal"],
+  [/^fantasy\|.*(historical|literary|new weird|gothic|novella|short)/,"literary-fantasy"], [/^fantasy\|/,"epic-fantasy"],
+  [/^nonfiction\|.*(true crime|crime memoir|investigative)/,"true-crime"], [/^nonfiction\|.*(sports)/,"sports-nf"],
+  [/^nonfiction\|.*(memoir|autobiography|diary)/,"memoir"],
+  [/^nonfiction\|.*(military|war|espionage|wwii)/,"military-history"],
+  [/^nonfiction\|.*(adventure|survival|maritime|exploration|travel|disaster)/,"adventure-nf"],
+  [/^nonfiction\|.*(science|space|tech|nature|psychology)/,"science-nf"],
+  [/^nonfiction\|.*(business|financ|econom|leadership|self-help)/,"business-nf"],
+  [/^nonfiction\|.*(history|biography|reportage|social|politics|policy)/,"history-nf"], [/^nonfiction\|/,"ideas-nf"],
+  [/western|frontier/,"western"], [/sports/,"sports-fiction"],
+  [/war|vietnam|wwi|civil war|military fiction|naval|ancient warfare/,"war-fiction"],
+  [/satire|comic (novel|fiction)/,"comic-literary"],
+  [/historical epic|epic saga|tudor|ancient rome|prehistoric|biblical|arthurian historical/,"historical-epic"],
+  [/adventure|swashbuckler/,"historical-adventure"],
+  [/classic|russian|victorian|american epic|novella|play/,"classics"],
+  [/family|saga/,"family-saga"],
+  [/magic realism|fable|allegor|speculative|postmodern|experimental|nested|genre-blending|alternate history|supernatural drama/,"magical-realism"],
+  [/coming of age|autobiographical/,"coming-of-age"], [/short stor|linked stories/,"short-stories"],
+  [/^historical\|/,"historical-fiction"], [/^literary\|/,"literary-fiction"]
+];
+function subFamily(b){
+  if(!b) return null;
+  if(b.fam) return b.fam;
+  if(b._fam!==undefined) return b._fam;
+  const key = `${b.lane||""}|${b.sub||""}`.toLowerCase();
+  let fam = null;
+  if(b.sub){ const r = FAMILY_RULES.find(([re])=>re.test(key)); fam = r ? r[1] : key; }
+  try{ Object.defineProperty(b, "_fam", {value:fam, enumerable:false, writable:true}); }catch(e){}
+  return fam;
+}
+// Optional hand-set fields: tone on a scale from cozy to bleak, and audience kept apart from genre.
+const TONES = ["cozy","warm","bittersweet","tense","bleak"];
+const AUDIENCES = {adult:"Adult", ya:"Young adult", mg:"Middle grade"};
+
 const MODEL = {
-  weights: {lane:1, tags:4, pov:0.75, pace:1, talk:0.5, length:0.75, era:0.25},
+  weights: {fam:1.5, lane:1, tags:4, pov:0.75, pace:1, talk:0.5, length:0.75, era:0.25, tone:0.75, aud:0.5},
+  optional: ["tone","aud"],   // only some books carry these, so they don't count toward "how complete was the comparison"
   neighborPower: 3,
   shrink: 0.35,
   blend: {neighbors:0.6, tags:0.4},
   priorMean: 3.9,       // a new reader's ratings are pulled toward this until they've rated more
-  priorWeight: 5,
+  priorWeight: 3,
   hookBoost: 0.15,
   favoriteWeight: 1.5,  // books picked as favorites count extra as comparisons
   offLanePenalty: 0.15,
@@ -43,7 +124,10 @@ const MODEL = {
   // Authors you've rated at least twice: their other books move toward how you rate them.
   authorMin: 2, authorPull: 0.4, authorCap: 0.3,
   // Award winners get a small lift, larger while you've rated only a few books.
-  acclaim: {base:0.03, early:0.1},
+  acclaim: {base:0.03, early:0.06},
+  // Picks the model is unsure about (nothing you've scored is close) rank a little lower, so a close match
+  // you'll probably like beats a long shot with the same predicted score. Ranking only; the shown prediction is unchanged.
+  far: {at:0.55, pen:0.6},
   // Books on your want-to-read list hint at what interests you: books like them get a nudge.
   wantLift: 0.3, wantWeight: 0.15,
   // Traits you consistently score low: at least `min` scored books, averaging `dev` below your mean.
@@ -62,8 +146,9 @@ const idf = t => TAG_IDF[t] || 2;
 
 // Similarity over the details both books have. Missing details are skipped, not guessed.
 function similarity(c, r, skip){
-  const W = MODEL.active || MODEL.weights; let s=0, tot=0;
-  const add = (k, v) => { if(skip===k || v===null || v===undefined || Number.isNaN(v)) return; s += W[k]*v; tot += W[k]; };
+  const W = MODEL.active || MODEL.weights; let s=0, tot=0, optTot=0;
+  const add = (k, v) => { if(skip===k || !W[k] || v===null || v===undefined || Number.isNaN(v)) return; s += W[k]*v; tot += W[k]; if(MODEL.optional.includes(k)) optTot += W[k]; };
+  const fc = subFamily(c), fr = subFamily(r); if(fc && fr) add("fam", fc===fr ? 1 : 0);
   if(c.lane && r.lane) add("lane", c.lane===r.lane ? 1 : 0);
   if(c.tags.length && r.tags.length){
     const a = new Set(c.tags), b = new Set(r.tags); let inter=0, uni=0;
@@ -75,9 +160,11 @@ function similarity(c, r, skip){
   if(c.talk && r.talk) add("talk", 1-Math.abs(c.talk-r.talk)/2);
   const lc = lenIdx(c.p), lr = lenIdx(r.p); if(lc>=0 && lr>=0) add("length", 1-Math.abs(lc-lr)/4);
   if(c.era && r.era) add("era", c.era===r.era ? 1 : 0);
-  // Sparse comparisons are less trustworthy: scale by how much of the full picture we had.
-  const full = Object.values(W).reduce((a,b)=>a+b,0);
-  return tot ? (s/tot) * (0.5 + 0.5*tot/full) : 0;
+  const tc = TONES.indexOf(c.tone), tr = TONES.indexOf(r.tone); if(tc>=0 && tr>=0) add("tone", 1-Math.abs(tc-tr)/4);
+  if(c.aud && r.aud) add("aud", c.aud===r.aud ? 1 : 0);
+  // Sparse comparisons are less trustworthy: scale by how much of the full picture we had (optional fields don't count).
+  const opt = MODEL.optional, full = Object.entries(W).reduce((a,[k,v])=>opt.includes(k)?a:a+(v||0),0);
+  return tot ? (s/tot) * (0.5 + 0.5*Math.min(1, (tot-optTot)/full)) : 0;
 }
 
 // Traits the dislike learner looks at: themes, a length band and pace. Dialogue level is deliberately left out,
@@ -127,7 +214,9 @@ function fitFor(c, rated, TP, prefs, neg=[]){
   soft.filter(n=>n.st==="want").forEach(n=>{ const w = Math.pow(similarity(c,n), MODEL.neighborPower) * MODEL.wantWeight; num += w*MODEL.wantLift; den += w; });
   const knn = num/(den+MODEL.shrink);
   const known = c.tags.filter(t=>TP.aff[t]);
-  const tagDev = known.length ? known.reduce((a,t)=>a+TP.aff[t].dev,0)/known.length : 0;
+  // Theme evidence is spread over all of the book's themes (at least 3), and each theme counts by how many
+  // of your scored books it rests on. One shared theme can no longer carry a book that matches nothing else.
+  const tagDev = c.tags.length ? known.reduce((a,t)=>a+TP.aff[t].dev*TP.aff[t].n/(TP.aff[t].n+2),0)/Math.max(3, c.tags.length) : 0;
   let pred = mean + MODEL.blend.neighbors*knn + MODEL.blend.tags*tagDev;
   const K = MODEL.noCurve ? 1 : (TP.k || 1);
   // Traits you consistently score low, and reasons you confirmed for past misses.
@@ -160,14 +249,17 @@ function fitFor(c, rated, TP, prefs, neg=[]){
   if(prefs.length==="long" && L>=3) pred += MODEL.lengthBoost*K;
   if(prefs.series==="standalone" && !c.series) pred += MODEL.seriesBoost*K;
   if(prefs.series==="series" && c.series && !/stands alone/.test(c.series)) pred += MODEL.seriesBoost*K;
-  const score = pred;                       // uncapped, used for ranking
+  const top = sims[0] ? sims[0].score : 0;
+  // Unsure picks rank a little lower (see MODEL.far). Not applied until you've scored a few books.
+  const farPen = rated.length>=3 ? MODEL.far.pen*Math.max(0, MODEL.far.at - top) : 0;
+  const score = pred - farPen;              // uncapped, used for ranking
   pred = Math.max(0.5, Math.min(MODEL.maxPred, pred));
   // Ratings are stored in star units (score/20): an 80 is 4.0. Fit stretches the prediction for ranking and rings.
   const fit = fitFromStars(score);
-  const strong = known.filter(t=>TP.aff[t].n>=2 && TP.aff[t].avg>=Math.max(4.3, (TP.raw||4)+0.2)).sort((a,b)=>TP.aff[b].avg-TP.aff[a].avg);
+  const strong = known.filter(t=>TP.aff[t].n>=2 && TP.aff[t].avg>=(TP.raw||4)+0.25).sort((a,b)=>TP.aff[b].avg-TP.aff[a].avg);
   const warn = negSims.find(s=>s.score>0.55) || null;
   // How much to trust the number: lots of close matches among your ratings, or a best guess?
-  const close = sims.filter(s=>s.score>0.45).length, top = sims[0] ? sims[0].score : 0;
+  const close = sims.filter(s=>s.score>0.45).length;
   const conf = rated.length<5 ? "low" : (close>=3 && top>0.5) ? "high" : top>=0.35 ? "medium" : "low";
   return {pred, score, fit, hooks, offLane, strong, near: sims.slice(0,3), warn, author, acclaim, conf, dislikes, top};
 }
@@ -185,7 +277,7 @@ function tuneWeights(rated, prefs, maxBooks=120){
   let best = {...base}, bestErr = before;
   // Themes and genre can be dialed up or down but never switched off; the minor details can be ignored.
   // Each change must earn its keep, more so with fewer ratings, so a handful of books can't swing things.
-  const OPTS = {tags:[0.5,2], lane:[0.5,2], pov:[0,0.5,2], pace:[0,0.5,2], talk:[0,0.5,2], length:[0,0.5,2], era:[0,2]};
+  const OPTS = {fam:[0.5,2], tone:[0,0.5,2], aud:[0,2], tags:[0.5,2], lane:[0.5,2], pov:[0,0.5,2], pace:[0,0.5,2], talk:[0,0.5,2], length:[0,0.5,2], era:[0,2]};
   const need = 0.003 + 0.06/sample.length;
   for(let pass=0; pass<2; pass++){
     for(const k of Object.keys(base)){
