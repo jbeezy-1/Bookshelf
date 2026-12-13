@@ -858,7 +858,7 @@ async function wrappedImage(){
   const st = WR.stats, c = document.createElement("canvas"); c.width = 1080; c.height = 1920; const x = c.getContext("2d");
   try{ await document.fonts.ready; }catch(e){}
   const g = x.createLinearGradient(0,0,1080,1920); g.addColorStop(0,"#121512"); g.addColorStop(1,"#121512"); x.fillStyle = g; x.fillRect(0,0,1080,1920);
-  const serif = 'Newsreader, Georgia, serif', sans = '"Martian Mono", ui-monospace, monospace';
+  const serif = 'Literata, Georgia, serif', sans = '"JetBrains Mono", ui-monospace, monospace';
   x.fillStyle = "#F2EBDA"; x.font = `600 44px ${sans}`; x.fillText(`${S.profile.name?S.profile.name+"'s":"My"} ${st.y} in books`.toUpperCase(), 90, 170);
   x.font = `140px ${serif}`; x.fillText(`${st.books.length} books`, 90, 360);
   x.font = `600 54px ${sans}`; x.fillStyle = "#D9D3C3"; x.fillText(`${fmt(st.pages)} pages${st.avg?`  ·  ${pt(st.avg)} average`:""}`, 90, 450);
