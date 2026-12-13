@@ -330,7 +330,7 @@ function undoToast(msg, before, ms){
     toast("Undone."); }});
 }
 const OPEN = new Set();
-document.addEventListener("toggle", e=>{ const d=e.target; if(d.classList && d.classList.contains("bk")) d.open ? OPEN.add(d.dataset.key) : OPEN.delete(d.dataset.key); }, true);
+document.addEventListener("toggle", e=>{ const d=e.target; if(d.classList && d.classList.contains("bk")) d.open ? OPEN.add(d.dataset.key) : OPEN.delete(d.dataset.key); if(d.id==="f-more"){ UI.filtersOpen = d.open; saveUI(); } }, true);
 
 function whyLines(b){
   const f = fit(b.id), out = [], sn = nextInSeriesFor(b.id);
@@ -598,38 +598,36 @@ function renderHome(){
   ${safetyNotices()}
   ${(()=>{ const I = cleanupIssues(), n = I.sugg.length + I.nodate.length + I.norate.length + I.sparse.length; return n>=3 && !hintOff("cleanup") ? `<p class="notice">${n} small things on your shelf could use a look (missing dates, ratings or details). <a href="#cleanup">Clean up</a> · <a href="#home" data-act="hint" data-k="cleanup">Later</a></p>` : ""; })()}
   <div class="kpis">
-    <div class="kpi"><b>${read.length}</b><span>books read</span></div>
-    <div class="kpi"><b>${fmt(pages)}</b><span>pages read</span></div>
+    ${read.length?"":`<div class="kpi"><b>${read.length}</b><span>books read</span></div>`}
     <div class="kpi"><b>${RATED.length?pt(TP.raw):"–"}</b><span>average rating</span></div>
     <div class="kpi"><b>${thisYear}</b><span>finished in ${year}</span></div>
     <div class="kpi"><b>${pagesPerDay().ppd}</b><span>pages a day${pagesPerDay().basis.startsWith("your")?"":" (estimate)"}</span></div>
     <div class="kpi"><b>${want}</b><span>on your list</span></div>
   </div>
-  <div class="grid3">
+  <div class="${read.length<10?"grid3":"grid2"}">
     <div class="panel feature"><div class="eyebrow">Reading now</div>
       ${reading.length?reading.map(b=>{ const e=entry(b.id); return `<div class="t">${esc(b.t)}</div><div class="muted small">${esc(b.a)}${b.p?` · ${fmt(Math.round(b.p*(e.pct||0)/100))} of ${fmt(b.p)} pages`:""}</div><div class="progress"><i style="width:${e.pct||0}%"></i></div><div class="actions">${b.p?[10,25,50].map(n=>`<button class="btn ghost" data-addp="${n}" data-id="${b.id}">+${n} pages</button>`).join(""):""}<button class="btn quiet" data-act="open" data-id="${b.id}">More</button></div>`; }).join("<hr style='border:0;border-top:1px solid var(--rule);width:100%'>"):`<p class="muted small">Nothing yet. Open any book and tap <b>Reading</b>.</p>`}
     </div>
     <div class="panel feature">${queuePanel(nx)}</div>
-    <div class="panel feature"><div class="eyebrow">Add to your shelf</div>
+    ${read.length<10?`<div class="panel feature"><div class="eyebrow">Add to your shelf</div>
       <p class="small">Log what you've read, what you're reading and what you want to read. Rating books you've finished is what makes recommendations good.</p>
       <div class="actions"><button class="btn" data-act="addbook">Add a book</button><a class="btn ghost" href="#profile">Import Goodreads</a></div>
       ${read.length?`<p class="small"><a href="#profile" data-act="gofriend">Share your shelf with a friend</a> to compare tastes.</p>`:""}
-    </div>
+    </div>`:""}
   </div>
   ${RATED.length<8?`<div class="panel resultbar"><span><b>Make your recommendations personal</b> <span class="muted small">Rate a few well-known books you've read. It takes about a minute.</span></span><a class="btn" href="#rate">Quick-rate books</a></div>`:""}
   ${(()=>{ const now=new Date(), wy = now.getMonth()>=10 ? now.getFullYear() : now.getMonth()===0 ? now.getFullYear()-1 : null; return wy && finishedIn(wy).length>=3 ? `<div class="panel resultbar wbanner"><span><b>Your ${wy} Wrapped is ready</b> <span class="small">Your year in books, story-style.</span></span><button class="btn big wplay" data-act="wplay" data-y="${wy}">▶ Play</button></div>` : ""; })()}
   ${goalPanel()}
-  ${rows.map(r=>`<div class="block"><h2>${esc(r.title)}</h2><div class="strip">${r.books.map(b=>tile(b)).join("")}</div></div>`).join("")}
+  <div class="block"><h2>Top picks for you</h2><p class="muted small">${PREFS.lanes.length?`In your genres: ${PREFS.lanes.join(", ")}.`:"Across every genre."} Open one to see why. ${RATED.length>=3?`Patterns in your scores are on <a href="#taste">My taste</a>.`:""}</p>
+    <ul class="books">${top.map((b,i)=>bookCard(b,{ctx:"home",rank:i+1})).join("")}</ul></div>
+  ${rows.slice(0,2).map(r=>`<div class="block"><h2>${esc(r.title)}</h2><div class="strip">${r.books.map(b=>tile(b)).join("")}</div></div>`).join("")}
+  <p><a class="btn ghost" href="#discover">More picks on Discover</a></p>
   ${series.length?`<div class="block"><h2>Next in your series</h2><p class="muted small">You've started these. Here's the next one in each that you haven't read.</p>
     <ul class="books">${series.map(x=>bookCard(x.b,{ctx:"ser", note:x.gap?`${x.name} #${x.k}`:`${x.name} #${x.k}, after ${x.after.t}`})).join("")}</ul></div>`:""}
   ${read.length?`<div class="block"><h2>Your bookcase</h2><p class="muted small">Every book you've read, in the order you finished them. Spine width is book length; the bolder the color, the higher your rating. A new shelf starts when one fills up.</p>
     ${bookcase(shelf,{home:true})}
     <div class="legend"><span><i class="r5"></i>90 and up</span><span><i class="r4"></i>80–89</span><span><i class="r3"></i>60–79</span><span><i class="r2"></i>Under 60</span><span><i class="r0"></i>Not rated</span></div></div>`:""}
-  <div class="grid2">
-    <div class="block"><h2>Top picks for you</h2><p class="muted small">${PREFS.lanes.length?`In your genres: ${PREFS.lanes.join(", ")}.`:"Across every genre."} Open one to see why.</p>
-      <ul class="books">${top.map((b,i)=>bookCard(b,{ctx:"home",rank:i+1})).join("")}</ul><p><a href="#discover">Explore all recommendations</a></p></div>
-    <div class="block"><h2>What your ratings say</h2>${RATED.length>=3?`<ul class="insights">${insights().map(s=>`<li>${s}</li>`).join("")}</ul><p><a href="#taste">See every chart</a></p>`:`<p class="empty">Rate at least three books you've read and patterns in your taste show up here.</p>`}</div>
-  </div>`;
+  `;
 }
 // Top picks on Home: your genres, varied by author, series and sub-genre. With genres picked and enough scores,
 // the last slot goes to the best book from outside them when it's predicted at least your average.
@@ -1184,7 +1182,7 @@ function moodWhy(b, facets){
 const dropMoodWords = (q, src) => String(q).replace(new RegExp(src.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"), "i"), " ")
   .replace(/\s*,\s*(,\s*)+/g,", ").replace(/\b(and|or|but)\s+(and|or|but)\b/gi,"$1").replace(/^[\s,]*((and|or|but)\s+)?|[\s,]*(\s(and|or|but))?[\s,]*$/gi,"").replace(/\s{2,}/g," ").trim();
 const PQ = (()=>{ try{ return JSON.parse(localStorage.getItem("bookshelf-premise"))||{q:"", read:false, all:false}; }catch(e){ return {q:"", read:false, all:false}; } })();
-const PREMISE_EX = ["Cozy and short","Dark and fast","Bittersweet, not too long","Funny YA","Spicy rom-com","A spy thriller in Cold War Berlin","A heist crew in a fantasy city","Survival in the Arctic","A haunted house in the countryside","True story of a disaster at sea"];
+const PREMISE_EX = ["Funny YA, not too long","Spicy rom-com","A spy thriller in Cold War Berlin","A heist crew in a fantasy city","Survival in the Arctic","A haunted house in the countryside"];
 function renderPremise(){
   const el = $("#p-results"); if(!el) return;
   try{ localStorage.setItem("bookshelf-premise", JSON.stringify(PQ)); }catch(e){}
@@ -1204,13 +1202,14 @@ function renderDiscoverControls(){
   const readOpts = readBooks().sort((a,b)=>(b.r||0)-(a.r||0));
   $("#v-discover").innerHTML = `
   <div class="block"><div class="eyebrow">Discover</div><h2>What are you in the mood for?</h2>
-    <p class="lede">Ranked by the score you'd likely give each one, out of 100: how you scored the books most like it, plus a boost for what you said hooks you. ${RATED.length<5?"Rate more of what you've read and this gets sharper.":""}</p></div>
+    <p class="lede">Describe it, pick a mood, or just scroll: everything is ranked by the score you'd likely give it. ${RATED.length<5?"Rate more of what you've read and this gets sharper.":""}</p></div>
   <div class="panel block" id="premise"><h3>Describe what you want</h3>
-    <p class="muted small">Type a mood (“cozy and short”, “dark and fast”, “funny YA, not too long”) or a premise in your own words: a setting, a situation, a kind of character. Bookshelf finds books that fit and leans toward ones you'd score high.</p>
+    <p class="muted small">A mood (“dark and fast”), a setting or a situation, in your own words.</p>
     <form class="premform" data-premise="1"><input type="search" id="p-q" value="${esc(PQ.q)}" placeholder="e.g. cozy and short, or a con artist in 1920s New York" aria-label="Describe the book you want" enterkeyhint="search"><button class="btn" type="submit">Find books</button></form>
     <div id="p-results"></div></div>
   <div class="panel controls">
-    <div class="ctrl"><span class="lbl">Moods <span class="muted">· pick one or combine a few</span></span><div class="chips">${MOODS.map(([k,l])=>`<button class="chip" data-mood="${k}" aria-pressed="${FS.moods.includes(k)}">${esc(l)}</button>`).join("")}${FS.moods.length?`<button class="chip quietchip" data-mood="__clear">Clear moods</button>`:""}</div></div>
+    <div class="ctrl"><span class="lbl">Or pick a mood <span class="muted">· combine a few if you like</span></span><div class="chips">${MOODS.map(([k,l])=>`<button class="chip" data-mood="${k}" aria-pressed="${FS.moods.includes(k)}">${esc(l)}</button>`).join("")}${FS.moods.length?`<button class="chip quietchip" data-mood="__clear">Clear moods</button>`:""}</div></div>
+    <details class="morefilters" id="f-more"${UI.filtersOpen?" open":""}><summary class="btn ghost" id="f-more-sum">${filterLabel()}</summary>
     <div class="ctrl"><span class="lbl">Start from</span><div class="chips">${presets().map(([k,l])=>`<button class="chip" data-preset="${k}" aria-pressed="${FS.preset===k}">${esc(l)}</button>`).join("")}</div></div>
     ${readOpts.length?`<div class="ctrl"><span class="lbl">Rank by</span><div class="chips"><button class="chip" data-fmode="fit" aria-pressed="${FS.mode==="fit"}">Best fit for you</button><button class="chip" data-fmode="like" aria-pressed="${FS.mode==="like"}">Most like a book you've read</button>
       <select id="f-like" aria-label="Book to compare against" style="width:auto;min-width:12rem"${FS.mode==="like"?"":" hidden"}>${readOpts.map(b=>`<option value="${b.id}"${FS.like===b.id?" selected":""}>${esc(b.t)}${b.r?` (${starTxt(b.r)})`:""}</option>`).join("")}</select></div></div>`:""}
@@ -1224,12 +1223,17 @@ function renderDiscoverControls(){
     </div>
     <div class="ctrl"><span class="lbl">Must include</span><div class="chips">${tagOpts.map(t=>`<button class="chip" data-fmust="${t}" aria-pressed="${FS.must.includes(t)}">${esc(TAGS[t])}</button>`).join("")}</div></div>
     <label class="check"><input type="checkbox" id="f-award"${FS.award?" checked":""}> Major award winners only</label>
+    </details>
   </div>
   <div id="f-results" class="block"></div>`;
   renderPremise();
 }
+// How many of the tucked-away filters are on, so the "Filters" button says so even when it's closed.
+function filterCount(){ return (FS.preset && FS.preset!=="best" ? 1 : 0) + (FS.mode==="like" ? 1 : 0) + (FS.lanes ? 1 : 0) + (FS.len!=="any") + (FS.pace!=="any") + (FS.series!=="any") + (FS.conf!=="any") + (FS.hooksMin ? 1 : 0) + FS.must.length + (FS.award ? 1 : 0); }
+const filterLabel = () => { const n = filterCount(); return `Filters${n?` (${n} on)`:""}`; };
 function renderDiscoverResults(){
   try{ localStorage.setItem("bookshelf-find", JSON.stringify(FS)); }catch(e){}
+  const fsum = $("#f-more-sum"); if(fsum) fsum.textContent = filterLabel();
   const list = findResults(), like = FS.mode==="like" && FS.like ? book(FS.like) : null, show = FS.all ? list : list.slice(0,12);
   const el = $("#f-results"); if(!el) return;
   el.innerHTML = `<div class="resultbar"><h3>${list.length} match${list.length===1?"":"es"}${like?` · ranked by similarity to ${esc(like.t)}`:""}</h3><button class="btn ghost" data-act="surprise"${list.length?"":" disabled"}>Surprise me</button></div>

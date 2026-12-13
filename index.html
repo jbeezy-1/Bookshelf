@@ -409,6 +409,14 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 .wbanner .btn{background:#FFB23E;border-color:#FFB23E;color:#121512}
 @media (prefers-reduced-motion:reduce){.wslide{animation:none}.wbars i.on b{animation:none;width:100%}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Discover: the less-used filters fold away behind one button */
+.morefilters{display:grid;gap:1rem}
+.morefilters>summary{list-style:none;justify-self:start;cursor:pointer}
+.morefilters>summary::-webkit-details-marker{display:none}
+.morefilters>summary::after{content:" ▾"}
+.morefilters[open]>summary::after{content:" ▴"}
+.morefilters[open]{padding-top:.2rem}
+.morefilters[open]>summary{margin-bottom:.4rem}
 /* mood search: the "Reading this as" line under Discover's search box */
 .moodread{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.7rem 0 .3rem}
 .moodread .chip{border-color:var(--accent);color:var(--accent)}
