@@ -557,6 +557,16 @@ function queuePanel(nx){
       <span class="qacts">${i>0?`<button class="btn quiet" data-act="qup" data-id="${id}" aria-label="Move up">↑</button>`:""}${i<q.length-1?`<button class="btn quiet" data-act="qdown" data-id="${id}" aria-label="Move down">↓</button>`:""}<button class="btn quiet" data-act="qskip" data-id="${id}" title="Send to the back">Skip</button></span></div>`; }).join("")}
     <div class="actions"><button class="btn ghost" data-st="reading" data-id="${q[0]}">Start ${esc(book(q[0]).t.length>22?book(q[0]).t.slice(0,20)+"…":book(q[0]).t)}</button></div>`;
 }
+/* ---------- bookcase ---------- */
+// Books keep a fixed size (width from page count) and wrap onto as many shelves as they need, so the case grows as you read.
+const spineW = p => Math.max(14, Math.min(40, Math.round(13 + (p||300)/42)));
+function bookcase(books, o={}){
+  const sp = books.map((b,i)=>`<button class="spine ${rCls(b.r)}" style="width:${spineW(b.p)}px;height:${112+((i*37)%29)}px;margin-top:${150-(112+((i*37)%29))}px" data-act="open" data-id="${b.id}" title="${esc(b.t)}${b.r?", "+starTxt(b.r):""}"><span>${esc(b.t)}</span></button>`).join("");
+  return `<div class="case${o.home?" capped":""}" data-case="1"><div class="shelf">${sp}</div></div>${o.home?`<button class="btn quiet casemore" data-act="casemore" hidden>Show the whole bookcase (${books.length} books)</button>`:""}`;
+}
+// On Home the case shows three shelves; a button opens the rest when there are more.
+function fitCases(){ $$(".case.capped").forEach(c=>{ const more = c.nextElementSibling; if(more && more.classList.contains("casemore")) more.hidden = c.scrollHeight <= c.clientHeight + 4; }); }
+
 function renderHome(){
   const P = S.profile, read = readBooks(), pages = read.reduce((a,b)=>a+(b.p||0),0);
   const year = new Date().getFullYear(), thisYear = read.filter(b=>b.fin && b.fin.startsWith(String(year))).length;
@@ -566,7 +576,7 @@ function renderHome(){
   const top = homeTop();
   const rows = becauseRows(new Set(top.map(b=>b.id)));
   const sparse = Object.values(S.custom).filter(b=>status(b.id)==="read" && isSparse(b)).length;
-  const shelf = [...read].sort((a,b)=>(b.r||0)-(a.r||0) || (b.p||0)-(a.p||0)).slice(0,40);
+  const shelf = [...read].sort((a,b)=>String(a.fin||"0").localeCompare(String(b.fin||"0")));
   const series = seriesNext().sort((a,c)=>(status(c.b.id)==="want")-(status(a.b.id)==="want") || (c.avg||0)-(a.avg||0) || fit(c.b.id).score-fit(a.b.id).score).slice(0,4);
   $("#v-home").innerHTML = `
   <div class="block"><div class="eyebrow">${P.name?esc(P.name)+"'s bookshelf":"Your bookshelf"}</div>
@@ -599,8 +609,8 @@ function renderHome(){
   ${rows.map(r=>`<div class="block"><h2>${esc(r.title)}</h2><div class="strip">${r.books.map(b=>tile(b)).join("")}</div></div>`).join("")}
   ${series.length?`<div class="block"><h2>Next in your series</h2><p class="muted small">You've started these. Here's the next one in each that you haven't read.</p>
     <ul class="books">${series.map(x=>bookCard(x.b,{ctx:"ser", note:x.gap?`${x.name} #${x.k}`:`${x.name} #${x.k}, after ${x.after.t}`})).join("")}</ul></div>`:""}
-  ${read.length?`<div class="block"><h2>Your shelf</h2><p class="muted small">Spine width is book length. The bolder the color, the higher your rating.</p>
-    <div class="shelf">${shelf.map((b,i)=>`<button class="spine ${rCls(b.r)}" style="flex:${b.p||300} 1 0;height:${80+((i*37)%21)}%" data-act="open" data-id="${b.id}" title="${esc(b.t)}${b.r?", "+starTxt(b.r):""}"><span>${esc(b.t)}</span></button>`).join("")}</div>
+  ${read.length?`<div class="block"><h2>Your bookcase</h2><p class="muted small">Every book you've read, in the order you finished them. Spine width is book length; the bolder the color, the higher your rating. A new shelf starts when one fills up.</p>
+    ${bookcase(shelf,{home:true})}
     <div class="legend"><span><i class="r5"></i>90 and up</span><span><i class="r4"></i>80–89</span><span><i class="r3"></i>60–79</span><span><i class="r2"></i>Under 60</span><span><i class="r0"></i>Not rated</span></div></div>`:""}
   <div class="grid2">
     <div class="block"><h2>Top picks for you</h2><p class="muted small">${PREFS.lanes.length?`In your genres: ${PREFS.lanes.join(", ")}.`:"Across every genre."} Open one to see why.</p>
@@ -735,7 +745,7 @@ function renderYear(){
   </div>
   ${g?`<div class="block"><div class="progress"><i style="width:${Math.min(100,Math.round(books.length/g*100))}%"></i></div><p class="muted small">${books.length>=g?`Goal of ${g} reached.`:`${g-books.length} to go to reach your goal of ${g}.`}</p></div>`:""}
   <div class="block"><h2>Your ${y} shelf</h2><p class="muted small">In the order you finished them. The bolder the color, the higher your rating.</p>
-    <div class="shelf">${shelf.map((b,i)=>`<button class="spine ${rCls(b.r)}" style="flex:${b.p||300} 1 0;height:${80+((i*37)%21)}%" data-act="open" data-id="${b.id}" title="${esc(b.t)}${b.r?", "+starTxt(b.r):""}"><span>${esc(b.t)}</span></button>`).join("")}</div></div>
+    ${bookcase(shelf)}</div>
   <div class="grid2">
     <div class="panel block"><h3>Your best of ${y}</h3>${best.length?`<ul class="insights">${best.map(b=>`<li><b>${esc(b.t)}</b> <span class="muted">${esc(b.a)} · ${starTxt(b.r)}</span></li>`).join("")}</ul>`:`<p class="muted small">Rate the books you finished to see your favorites.</p>`}</div>
     <div class="panel block"><h3>The year in numbers</h3><ul class="insights">${facts.map(f=>`<li>${f}</li>`).join("")}</ul></div>
@@ -1546,8 +1556,8 @@ function renderRate(){
   $("#v-rate").innerHTML = `<div class="block"><div class="eyebrow">Quick start</div><h2>Rate books you've already read</h2>
     <p class="lede">Well-known books${lanes.length?", your genres first":""}. Tap how you felt, or "Haven't read" to skip. You can fine-tune any score later (More → Edit your scores). About ten ratings is enough to make your recommendations personal. You have ${RATED.length} rating${RATED.length===1?"":"s"} so far.</p></div>
     ${RATED.length>=10?`<p class="notice">That's plenty to work with. <a href="#discover">See your recommendations</a>, or keep going.</p>`:""}
-    ${left.length?`<ul class="results">${left.slice(0,15).map(b=>`<li><span style="display:flex;gap:.7rem;align-items:center;min-width:0">${coverEl(b)}<span><b>${esc(b.t)}</b><br><span class="muted small">${esc(b.a)} · ${esc(b.lane)}</span></span></span>
-      <span class="acts">${btn(b.id,5,"Loved it · 100")}${btn(b.id,4,"Liked it · 80")}${btn(b.id,3,"It was OK · 60")}${btn(b.id,2,"Didn't like it · 40")}<button class="btn quiet" data-qr="skip" data-id="${b.id}">Haven't read</button></span></li>`).join("")}</ul>`:`<p class="empty">You've been through the whole quick list${done?` and rated ${done}`:""}. Add more with “Add a book”.</p>`}
+    ${left.length?`<ul class="results qrlist">${left.slice(0,15).map(b=>`<li><span style="display:flex;gap:.7rem;align-items:center;min-width:0">${coverEl(b)}<span><b>${esc(b.t)}</b><br><span class="muted small">${esc(b.a)} · ${esc(b.lane)}</span></span></span>
+      <span class="acts">${btn(b.id,5,"Loved it · 100")}${btn(b.id,4,"Liked it · 80")}${btn(b.id,3,"It was OK · 60")}${btn(b.id,2,"Didn't like it · 40")}${btn(b.id,1,"Hated it · 20")}<button class="btn quiet" data-qr="skip" data-id="${b.id}">Haven't read</button></span></li>`).join("")}</ul>`:`<p class="empty">You've been through the whole quick list${done?` and rated ${done}`:""}. Add more with “Add a book”.</p>`}
     <div class="actions"><a class="btn" href="#home">Done</a></div>`;
 }
 
@@ -1855,7 +1865,7 @@ function show(v){
 }
 function renderView(v){
   dirty.delete(v);
-  if(v==="home") renderHome();
+  if(v==="home"){ renderHome(); fitCases(); }
   if(v==="discover"){ if(!$("#f-results")) renderDiscoverControls(); else renderPremise(); renderDiscoverResults(); }
   if(v==="mybooks") renderMyBooks();
   if(v==="browse"){ if(!$("#b-results")) renderBrowseControls(); renderBrowseResults(); }
@@ -1989,6 +1999,7 @@ document.addEventListener("click", e=>{
   if(act==="allbooks"){ MB.onlySparse=false; renderMyBooks(); }
   if(act==="backup") downloadBackup();
   if(act==="wplay") openWrapped(+d.y);
+  if(act==="casemore"){ const c = t.previousElementSibling; if(c) c.classList.add("open"); t.hidden = true; }
   if(act==="wnext") nextSlide();
   if(act==="wprev") prevSlide();
   if(act==="wclose") closeWrapped();
@@ -2239,7 +2250,7 @@ function safetyNotices(){
 const tip = $("#tip");
 document.addEventListener("pointerover", e=>{ const c=e.target.closest&&e.target.closest("[data-tip]"); if(!c){ tip.hidden=true; return; } tip.textContent=c.dataset.tip; tip.hidden=false; });
 document.addEventListener("pointermove", e=>{ if(!tip.hidden){ tip.style.left=Math.min(e.clientX+12, innerWidth-tip.offsetWidth-8)+"px"; tip.style.top=(e.clientY+14)+"px"; } });
-let rz; window.addEventListener("resize", ()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(current==="taste") scatter(); },150); });
+let rz; window.addEventListener("resize", ()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(current==="taste") scatter(); if(current==="home") fitCases(); },150); });
 
 /* When the catalog gains a book someone had added by hand (or from Goodreads), move their entry onto
    the catalog version so it gets full details, a fit score and a cover. Ratings, dates and notes come along. */
