@@ -94,7 +94,7 @@ function stTimelineDraw(){
 function stRaceDraw(){
   const H0 = stHost("st-race"); if(!H0) return; const {h, W} = H0;
   const Y = new Date().getFullYear(), read = readBooks().filter(b=>b.fin), g = goalFor(Y);
-  const doy = d => Math.floor((new Date(d) - new Date(+d.slice(0,4),0,1))/864e5);
+  const doy = d => Math.round((new Date(d+"T12:00:00") - new Date(+d.slice(0,4),0,1,12))/864e5);
   const series = [Y, Y-1].map(yr=>{ const ds = read.filter(b=>b.fin.startsWith(yr)).map(b=>doy(b.fin)).sort((a,b)=>a-b); return {yr, ds}; });
   if(!series[0].ds.length && !series[1].ds.length){ h.innerHTML = `<p class="muted small">Finish a book with a date to start the race.</p>`; return; }
   const todayD = doy(today()), maxN = Math.max(series[1].ds.length, series[0].ds.length, g||0, 4);
