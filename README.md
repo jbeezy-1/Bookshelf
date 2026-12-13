@@ -18,7 +18,7 @@ A free reading tracker with personal book recommendations.
 - Up Next: your own ordered reading queue. Top three on Home, reorder or skip, and finishing a series book puts the next one at the top.
 - Share your shelf with a friend by link: they see your favorites they haven't read and a taste match score.
 - Move your shelf to another device with a link, no account needed.
-- Every genre, including romance and young adult. Score books out of 100 and every other book shows the score you'd likely give it. Rare shared themes count more than common ones, authors you've rated pull their other books up or down, award winners get a small lift, and after 15 ratings the weights tune themselves to each reader in a hand-described catalog of about 1,750 titles.
+- Every genre, including romance and young adult. Score books out of 100 and every other book shows the score you'd likely give it. Rare shared themes count more than common ones, authors you've rated pull their other books up or down, award winners get a small lift, and after 15 ratings the weights tune themselves to each reader in a hand-described catalog of about 3,000 titles.
 - Self-calibrating from 8 scores: an accuracy report (how close predictions get, by band), automatic correction of any steady lean, a learned rate at which old scores fade, traits you consistently score low marked down (only when that's shown to help; dialogue never counts against a book), "Predicted 84, you gave 62" prompts that ask why, a "Which did you like more?" game that sharpens scores, stale want-to-read books that stop counting in a book's favor, and an occasional labeled learning pick. Old star ratings convert at ×20.
 - Import your Goodreads library (My Books → Import and export → Export library).
 - Charts of your reading taste: genres, pace, length, narration, themes and more.
@@ -37,7 +37,8 @@ Everything you enter is saved in your own browser on your own device. Nothing is
 - `catalog-tags.js` — extra themes for books in `catalog.js` (every book now has at least four)
 - `catalog-blurbs.js` — the longer, spoiler-free 2–3 sentence description for every catalog book, shown on its page and when you expand it in a list (the one-line hook stays in the catalog rows). Books added in the editor can carry their own description instead.
 - `editor.html` — catalog editor for the site owner: fill in a book, download the updated `catalog-new.js`, upload it
-- `catalog-new.js` — books added by hand on top of the generated catalog (recent releases and missing series entries)
+- `catalog-new.js` — books added by hand on top of the generated catalog (recent releases and missing series entries). The block between the EXPANSION markers is generated from batch files; add books outside it or via the editor.
+- `catalog-fields.js` — extra fields for every book, keyed by id: sub-genre family, tone (cozy to bleak), audience (adult, YA, middle grade) and heat level for romance, plus extra theme words. Generated.
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` — offline support and home-screen install
 
 ## Updating
