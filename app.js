@@ -322,6 +322,13 @@ function toast(msg, act){
   t.innerHTML = esc(msg) + (act ? ` <button class="toastbtn" data-act="toastact">${esc(act.label)}</button>` : "");
   t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>{ t.hidden=true; toastFn=null; }, act ? (act.ms||7000) : 3200);
 }
+// Undo: copy the whole shelf before a change you might regret, and offer it back for a few seconds.
+const snap = () => JSON.stringify(S);
+function undoToast(msg, before, ms){
+  toast(msg, {label:"Undo", ms:ms||8000, fn:()=>{ try{ S = cleanState(JSON.parse(before)) || S; }catch(e){ return; }
+    if(S.profile.onboarded){ save(); recompute(); dirty.clear(); VIEWS.forEach(v=>dirty.add(v)); const h = location.hash.slice(1); show(h && h!=="onboard" ? h : "home"); } else { save(); recompute(); show(""); }
+    toast("Undone."); }});
+}
 const OPEN = new Set();
 document.addEventListener("toggle", e=>{ const d=e.target; if(d.classList && d.classList.contains("bk")) d.open ? OPEN.add(d.dataset.key) : OPEN.delete(d.dataset.key); }, true);
 
@@ -1924,7 +1931,7 @@ document.addEventListener("click", e=>{
     const id=d.id, st=d.st||null;
     if(d.sheet){ addToShelf(id, st); return; }
     if(st===status(id) && st) return;
-    if(st===null){ setEntry(id,{st:null}); toast("Removed from your shelf."); return; }
+    if(st===null){ const b0 = snap(); setEntry(id,{st:null}); undoToast("Removed from your shelf.", b0); return; }
     const patch = {st}; const e=S.shelf[id]||{};
     if(st==="read" && !e.fin) patch.fin = today(); if(st==="reading" && !e.start) patch.start = today(); if(st==="dnf" && !e.stop) patch.stop = today();
     if(st==="read" && e.st==="reading"){ const b = book(id); if(b && b.p){ const cur = e.page ?? Math.round((e.pct||0)*b.p/100); logPages(b.p - cur); patch.page = b.p; patch.pct = 100; } }
@@ -1935,7 +1942,7 @@ document.addEventListener("click", e=>{
     return;
   }
   if(d.olst){ const doc = SH.ol && SH.ol[+d.oli]; if(doc) addFromOL(doc, d.olst); return; }
-  if(d.rclear){ setScore(d.rclear, d.skind, null); return; }
+  if(d.rclear){ const b0 = snap(); setScore(d.rclear, d.skind, null); undoToast("Score cleared.", b0); return; }
   if(d.why!==undefined && d.id){ setEntry(d.id, {why: d.why||null}); if(!d.why) return; toast(d.why==="other" ? "Thanks. Noted." : "Got it. Bookshelf will take that into account."); return; }
   if(d.cmp){ cmpPick(d.cmp); return; }
   if(d.adj){ const inp = t.parentElement.querySelector("[data-r100n]"); const cur = +(inp.value||70), v = Math.max(1, Math.min(100, cur + (+d.v))); inp.value = v; clearTimeout(adjT); adjT = setTimeout(()=>setScore(d.adj, "r", v), 450); return; }
@@ -1954,7 +1961,7 @@ document.addEventListener("click", e=>{
   // my books
   if(d.qr && d.id){ if(d.qr==="skip"){ S.rateSkip.push(d.id); save(); renderRate(); } else { setEntry(d.id, {st:"read", r:+d.qr}); } return; }
   if(d.grid!==undefined){ UI.grid = d.grid==="1"; saveUI(); if(current==="mybooks") renderMyBooks(); if(current==="browse") renderBrowseResults(); return; }
-  if(d.act==="sugyes" && d.c){ const tid = S.suggest[d.c]; if(tid){ mergeInto(d.c, tid); save(); changed(); toast("Matched."); } return; }
+  if(d.act==="sugyes" && d.c){ const tid = S.suggest[d.c]; if(tid){ const b0 = snap(); mergeInto(d.c, tid); save(); changed(); undoToast("Matched.", b0); } return; }
   if(d.act==="usegra"){ let n=0; Object.values(S.shelf).forEach(e=>{ if(e.st==="read" && !e.fin && e.gra){ e.fin = e.gra; n++; } }); save(); changed(); toast(`Added ${n} finish dates.`); return; }
   if(d.act==="sugno" && d.c){ delete S.suggest[d.c]; save(); renderCleanup(); return; }
   if(d.year){ YEAR = +d.year; renderYear(); return; }
@@ -2025,10 +2032,10 @@ document.addEventListener("click", e=>{
   if(act==="hint"){ S.hints[d.k] = today(); save(); renderView(current); }
   if(act==="install" && INSTALL){ INSTALL.prompt(); INSTALL.userChoice.finally(()=>{ INSTALL=null; dirty.add("home"); dirty.add("profile"); renderView(current); }); }
   if(act==="incancel"){ IN = null; clearHash(); show("home"); }
-  if(act==="inmerge" && IN){ mergeIncoming(); save(); recompute(); VIEWS.forEach(v=>dirty.add(v)); IN = null; clearHash(); show("home"); toast("Merged. Your shelf now includes the other device's books."); }
+  if(act==="inmerge" && IN){ const b0 = snap(); mergeIncoming(); save(); recompute(); VIEWS.forEach(v=>dirty.add(v)); IN = null; clearHash(); show("home"); undoToast("Merged. Your shelf now includes the other device's books.", b0); }
   if(act==="inreplace" && IN){
     if(!t.dataset.armed){ t.dataset.armed="1"; t.textContent="Tap again to replace this shelf"; t.classList.remove("ghost"); return; }
-    S = IN; S.profile.onboarded = true; save(); recompute(); VIEWS.forEach(v=>dirty.add(v)); IN = null; clearHash(); show("home"); toast("Your shelf is here now."); protect();
+    const b0 = snap(); S = IN; S.profile.onboarded = true; save(); recompute(); VIEWS.forEach(v=>dirty.add(v)); IN = null; clearHash(); show("home"); undoToast("Your shelf is here now.", b0, 12000); protect();
   }
   if(act==="frall" && FR){ FR.all = !FR.all; renderFriend(FR.code); }
   if(act==="frsave" && FR){ const k = slug(FR.name||"friend")+"-"+FR.date; S.friends[k] = {name:FR.name, at:FR.date||today(), code:FR.code}; save(); dirty.add("profile"); renderFriend(FR.code); toast(`Saved. Find ${FR.name} under Profile → Friends.`); }
@@ -2038,7 +2045,7 @@ document.addEventListener("click", e=>{
   if(act==="olfill") olFill();
   if(act==="copymissing"){ const ta=$("#missing-list"); const txt=ta.value; (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast("Copied.")).catch(()=>{ ta.select(); toast("Selected. Copy it with your keyboard or long-press."); }); }
   if(act==="redo"){ S.profile.onboarded=false; OB.step=1; save(); show("onboard"); }
-  if(act==="reset"){ if(t.dataset.armed){ localStorage.removeItem(KEY); S = blank(); OB={step:0,q:""}; recompute(); location.hash=""; show(""); toast("Erased."); } else { t.dataset.armed="1"; t.textContent="Tap again to erase everything"; t.classList.remove("quiet"); setTimeout(()=>{ if(t.isConnected){ delete t.dataset.armed; t.textContent="Erase everything on this device"; t.classList.add("quiet"); } }, 4000); } }
+  if(act==="reset"){ if(t.dataset.armed){ const b0 = snap(); localStorage.removeItem(KEY); S = blank(); OB={step:0,q:""}; recompute(); location.hash=""; show(""); undoToast("Erased everything on this device.", b0, 15000); } else { t.dataset.armed="1"; t.textContent="Tap again to erase everything"; t.classList.remove("quiet"); setTimeout(()=>{ if(t.isConnected){ delete t.dataset.armed; t.textContent="Erase everything on this device"; t.classList.add("quiet"); } }, 4000); } }
 });
 document.addEventListener("change", async e=>{
   const t = e.target, id = t.id;
@@ -2104,7 +2111,7 @@ function downloadBackup(){
   toast("Backup downloaded.");
 }
 async function restoreFile(f){
-  try{ const j = cleanState(JSON.parse(await f.text())); if(!j) throw 0; S = j; save(); recompute(); dirty.clear(); VIEWS.forEach(v=>dirty.add(v)); toast("Backup restored."); show(location.hash.slice(1)||"home"); }
+  try{ const j = cleanState(JSON.parse(await f.text())); if(!j) throw 0; const b0 = snap(), had = Object.keys(S.shelf).length; S = j; save(); recompute(); dirty.clear(); VIEWS.forEach(v=>dirty.add(v)); if(had) undoToast("Backup restored.", b0, 12000); else toast("Backup restored."); show(location.hash.slice(1)||"home"); }
   catch(e){ const m=$("#restore-msg"); if(m) m.textContent="That file isn't a Bookshelf backup."; toast("That file isn't a Bookshelf backup."); }
 }
 
@@ -2258,6 +2265,15 @@ function safetyNotices(){
 const tip = $("#tip");
 document.addEventListener("pointerover", e=>{ const c=e.target.closest&&e.target.closest("[data-tip]"); if(!c){ tip.hidden=true; return; } tip.textContent=c.dataset.tip; tip.hidden=false; });
 document.addEventListener("pointermove", e=>{ if(!tip.hidden){ tip.style.left=Math.min(e.clientX+12, innerWidth-tip.offsetWidth-8)+"px"; tip.style.top=(e.clientY+14)+"px"; } });
+// Another tab saved a change: take its copy, so this tab doesn't later save over it with an older shelf.
+window.addEventListener("storage", e=>{
+  if(e.key!==KEY || !e.newValue) return;
+  try{ const j = cleanState(JSON.parse(e.newValue)); if(!j) return; S = j; }catch(err){ return; }
+  recompute(); dirty.clear(); VIEWS.forEach(v=>dirty.add(v));
+  const a = document.activeElement, typing = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
+  if(!typing && S.profile.onboarded && $("#sheet").hidden && $("#wrapped").hidden) renderView(current);
+  toast("Updated with changes from another tab.");
+});
 let rz; window.addEventListener("resize", ()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(current==="taste") scatter(); if(current==="home") fitCases(); },150); });
 
 /* When the catalog gains a book someone had added by hand (or from Goodreads), move their entry onto
