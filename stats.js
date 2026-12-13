@@ -58,7 +58,7 @@ function stFindings(){
     if(r>=1.25 || r<=0.8) more.push({html:`You finish <b>${Math.round(Math.abs(r-1)*100)}% more books in ${r>1?"winter":"summer"}</b> (${r>1?"Nov–Feb":"May–Aug"}) than in ${r>1?"summer":"winter"}.`}); }
   // catalog lift
   const lift = stLift().find(x=>x.you>=4 && x.lift>=3);
-  if(lift) more.push({html:`<b>${esc(famPl(lift.fam))}</b> make up ${lift.ys}% of what you read but only ${lift.cs<1?"under 1":Math.round(lift.cs)}% of the catalog: ${Math.round(lift.lift)}× their share.`});
+  if(lift) more.push({html:`<b>${esc(famPl(lift.fam))}</b> ${/s$/.test(famPl(lift.fam))?"make":"makes"} up ${lift.ys}% of what you read but only ${lift.cs<1?"under 1":Math.round(lift.cs)}% of the catalog: ${Math.round(lift.lift)}× their share.`});
   // to-read pile
   const pl = stPile(); if(pl.n>=5 && pl.perMonth>0) more.push({html:`At your pace of ${fmt1(pl.perMonth)} books a month, your to-read list of ${pl.n} would take <b>${pl.months>=24?fmt1(pl.months/12)+" years":Math.round(pl.months)+" months"}</b> to clear${pl.old?`. ${pl.old} ${pl.old===1?"has":"have"} waited over a year`:""}.`});
   const pickN = Math.max(3, 7-gaps.length);
@@ -194,7 +194,7 @@ function stPilePanel(){
   const B = [["Under 3 months",0,91],["3–6 months",91,183],["6–12 months",183,366],["1–2 years",366,731],["2+ years",731,1e9]];
   return `<div class="panel block"><h3>Your to-read pile</h3>
     <div class="kpis stkpis"><div class="kpi"><b>${p.n}</b><span>books waiting</span></div><div class="kpi"><b>${p.months==null?"–":p.months>=24?fmt1(p.months/12)+" yrs":Math.round(p.months)+" mo"}</b><span>to clear at your pace</span></div></div>
-    <p class="muted small" style="margin:.8rem 0 .4rem">How long they've been waiting</p>${hbars(B.map(([l,lo,hi])=>({label:l, v:p.ages.filter(a=>a>=lo && a<hi).length}))," books")}
+    <p class="muted small" style="margin:.8rem 0 .4rem">Number of books, by how long they've been waiting</p>${hbars(B.map(([l,lo,hi])=>({label:l, v:p.ages.filter(a=>a>=lo && a<hi).length})),"")}
     ${p.oldest?`<p class="small" style="margin-top:.6rem">Waiting longest: <a href="#book=${encodeURIComponent(p.oldest.b.id)}">${esc(p.oldest.b.t)}</a>, added ${dateTxt(p.oldest.at)}.</p>`:""}</div>`;
 }
 
