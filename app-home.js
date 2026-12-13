@@ -58,7 +58,7 @@ function queuePanel(nx){
       <p class="muted small">Up Next is your own ordered reading queue. Add books from any book's page.</p>`;
   }
   return `<div class="resultbar"><div class="eyebrow">Up next · ${q.length} in your queue</div><a class="small" href="#mybooks" data-act="qall">See all</a></div>
-    ${q.slice(0,3).map((id,i)=>{ const b = book(id); return `<div class="qrow">${coverEl(b)}<span class="qt"><b>${i+1}. ${esc(b.t)}</b><br><span class="muted small">${esc(b.a)}${b.p?` · ${fmt(b.p)} pages`:""}${RATED.length?` · predicted ${pt(fit(id).pred)}`:""}</span></span>
+    ${q.slice(0,3).map((id,i)=>{ const b = book(id); return `<div class="qrow">${coverEl(b)}<span class="qt"><b>${i+1}. ${esc(b.t)}</b><br><span class="muted small">${esc(b.a)}${b.p?` · ${fmt(b.p)} pages`:""}${RATED.length?` · ${band(fit(id))} · ${pt(fit(id).pred)}`:""}</span></span>
       <span class="qacts">${i>0?`<button class="btn quiet" data-act="qup" data-id="${id}" aria-label="Move up">↑</button>`:""}${i<q.length-1?`<button class="btn quiet" data-act="qdown" data-id="${id}" aria-label="Move down">↓</button>`:""}<button class="btn quiet" data-act="qskip" data-id="${id}" title="Send to the back">Skip</button></span></div>`; }).join("")}
     <div class="actions"><button class="btn ghost" data-st="reading" data-id="${q[0]}">Start ${esc(book(q[0]).t.length>22?book(q[0]).t.slice(0,20)+"…":book(q[0]).t)}</button></div>`;
 }
