@@ -3,7 +3,7 @@
 // When a file has changed, the new copy is cached and the page is told so it can offer a reload.
 // No version to bump: changed files are picked up automatically. Change CACHE only if the cache layout itself changes.
 const CACHE = "bookshelf-cache-v2";
-const FILES = ["./", "index.html", "app.js", "stats.js", "model.js", "catalog.js", "catalog-new.js", "catalog-tags.js", "catalog-blurbs.js", "catalog-fields.js",
+const FILES = ["./", "index.html", "app-core.js", "app-home.js", "app-discover.js", "app-pages.js", "app.js", "stats.js", "model.js", "catalog.js", "catalog-new.js", "catalog-tags.js", "catalog-blurbs.js", "catalog-fields.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png",
   "fonts/jetbrainsmono-latin.woff2", "fonts/jetbrainsmono-latin-ext.woff2", "fonts/literata-latin.woff2", "fonts/literata-latin-ext.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
