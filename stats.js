@@ -221,3 +221,166 @@ function stHistPanel(){
   return `<div class="panel block"><h3>How you score</h3><p class="muted small">Every score you've given, in 5-point bands.</p>${stCols(vals, labels.map(l=>l+"–"+(+l+4)), "book", labels.map((l,i)=>i%2?"":l))}
     <p class="small" style="margin-top:.6rem">Middle score <b>${Math.round(med)}</b>. ${sd<8?"You keep scores in a tight band, so small differences mean a lot.":sd>16?"You use the whole scale.":"Most scores sit within "+Math.round(sd)+" points of your average."}</p></div>`;
 }
+
+/* ======================= round 2 ======================= */
+
+/* ---------- Genre mix over time ---------- */
+function stShiftPanel(){
+  const read = readBooks().filter(b=>b.fin && b.lane);
+  const byY = {}; read.forEach(b=>{ const y = b.fin.slice(0,4); (byY[y] ||= []).push(b); });
+  let periods = Object.keys(byY).sort().filter(y=>byY[y].length>=4).slice(-5);
+  if(periods.length<2) return "";
+  const tot = {}; read.forEach(b=>tot[b.lane]=(tot[b.lane]||0)+1);
+  const lanes = Object.keys(tot).sort((a,b)=>tot[b]-tot[a]).slice(0,6);
+  const share = (y, l) => byY[y].filter(b=>b.lane===l).length / byY[y].length * 100;
+  const max = Math.max(...lanes.flatMap(l=>periods.map(y=>share(y,l))), 1);
+  let big = null; lanes.forEach(l=>{ const a = share(periods[0],l), z = share(periods[periods.length-1],l); if(!big || Math.abs(z-a)>Math.abs(big.d)) big = {l, a, z, d:z-a}; });
+  const cell = v => `<span class="stcell" style="background:color-mix(in srgb,var(--accent) ${Math.round(8+v/max*92)}%,var(--paper));color:${v/max>0.55?"var(--accent-ink)":"var(--ink)"}">${Math.round(v)}%</span>`;
+  return `<div class="panel block"><h3>Your genre mix over time</h3><p class="muted small">Each genre's share of the books you finished each year. The darker the cell, the bigger the share.</p>
+    <div class="stheat" style="grid-template-columns:minmax(5.5rem,9rem) repeat(${periods.length},minmax(0,1fr))"><span></span>${periods.map(y=>`<span class="sthd">${y}</span>`).join("")}
+    ${lanes.map(l=>`<span class="stlab">${esc(l)}</span>${periods.map(y=>`<span data-tip="${esc(l)}, ${y}: ${byY[y].filter(b=>b.lane===l).length} of ${byY[y].length} books">${cell(share(y,l))}</span>`).join("")}`).join("")}</div>
+    ${big && Math.abs(big.d)>=5?`<p class="small" style="margin-top:.6rem"><b>${esc(big.l)}</b> went from ${Math.round(big.a)}% of your reading in ${periods[0]} to ${Math.round(big.z)}% in ${periods[periods.length-1]}.</p>`:""}</div>`;
+}
+
+/* ---------- All-time records ---------- */
+function stRecordsPanel(){
+  const read = readBooks(); if(read.length<5) return "";
+  const rec = [], withP = read.filter(b=>b.p);
+  const L = [...withP].sort((a,b)=>b.p-a.p)[0], Sh = [...withP].sort((a,b)=>a.p-b.p)[0];
+  if(L) rec.push([`${fmt(L.p)} pages`, "Longest book", L]);
+  const sp = stSpeed().timed.sort((a,b)=>b.b.p/b.d - a.b.p/a.d)[0];
+  if(sp) rec.push([`${fmt(sp.b.p/sp.d)} a day`, `Fastest read, ${plural(sp.d,"day")}`, sp.b]);
+  const mo = {}; read.filter(b=>b.fin).forEach(b=>{ const k = b.fin.slice(0,7); mo[k]=(mo[k]||0)+1; });
+  const bm = Object.entries(mo).sort((a,b)=>b[1]-a[1])[0];
+  if(bm && bm[1]>1) rec.push([plural(bm[1],"book"), "Biggest month", null, new Date(bm[0]+"-15").toLocaleDateString("en-US",{month:"long",year:"numeric"})]);
+  const days = new Set([...Object.keys(S.log), ...read.filter(b=>b.fin).map(b=>b.fin)]); let best = 0, run = 0, prev = null;
+  [...days].sort().forEach(d=>{ run = prev && daysBetween(prev, d)===1 ? run+1 : 1; best = Math.max(best, run); prev = d; });
+  if(best>1) rec.push([plural(best,"day"), "Longest reading streak"]);
+  const pd = Object.entries(S.log).sort((a,b)=>b[1]-a[1])[0];
+  if(pd) rec.push([`${fmt(pd[1])} pages`, "Most in one day", null, dateTxt(pd[0])]);
+  const au = {}; read.filter(b=>b.r).forEach(b=>(au[b.a] ||= []).push(b.r));
+  const ba = Object.entries(au).filter(([,r])=>r.length>=2).map(([a,r])=>[a, r.reduce((x,y)=>x+y,0)/r.length, r.length]).sort((a,b)=>b[1]-a[1] || b[2]-a[2])[0];
+  if(ba) rec.push([String(pt(ba[1])), "Highest-scored author", null, `${ba[0]}, ${ba[2]} books`]);
+  const pubs = read.filter(b=>b.y), old = [...pubs].sort((a,b)=>a.y-b.y)[0];
+  if(old) rec.push([old.y<0?`${-old.y} BC`:String(old.y), "Oldest book", old]);
+  if(Sh && Sh!==L) rec.push([`${fmt(Sh.p)} pages`, "Shortest book", Sh]);
+  return `<div class="panel block"><h3>All-time records</h3><div class="strec">${rec.map(([v,l,b,sub])=>`<div class="kpi"><b>${esc(v)}</b><span>${esc(l)}</span>${b?`<a class="small" href="#book=${encodeURIComponent(b.id)}">${esc(b.t)}</a>`:sub?`<span class="small sts">${esc(sub)}</span>`:""}</div>`).join("")}</div></div>`;
+}
+
+/* ---------- Best bets in the to-read pile ---------- */
+function stBetsPanel(){
+  if(RATED.length<5) return "";
+  const want = Object.entries(S.shelf).filter(([,e])=>e.st==="want").map(([id,e])=>({b:book(id), at:e.at})).filter(x=>x.b);
+  if(want.length<3) return "";
+  const rows = want.map(x=>({...x, p:pt(fit(x.b.id).pred), age:daysBetween(x.at, today())})).sort((a,b)=>b.p-a.p);
+  const top = rows.slice(0,5), buried = rows.filter(x=>x.age>180 && x.p>=pt(TP.raw)+5).slice(0,1)[0];
+  const ago = d => d>=730?`${Math.floor(d/365)} years`:d>=365?"a year":d>=60?`${Math.round(d/30)} months`:`${plural(d,"day")}`;
+  return `<div class="panel block"><h3>Best bets on your list</h3><p class="muted small">The books on your to-read list that Bookshelf predicts you'll score highest.</p>
+    <ol class="stbets">${top.map(x=>`<li><span class="score ${rCls(x.p/20)}"><span><b>${x.p}</b></span></span><span><a href="#book=${encodeURIComponent(x.b.id)}">${esc(x.b.t)}</a><span class="muted small"> ${esc(x.b.a)} · waiting ${ago(x.age)}</span></span></li>`).join("")}</ol>
+    ${buried && !top.slice(0,2).includes(buried)?`<p class="small" style="margin-top:.6rem">Buried treasure: <b>${esc(buried.b.t)}</b> has waited ${ago(buried.age)}, and you'd likely score it ${buried.p}.</p>`:""}
+    <div class="actions"><button class="btn ghost" data-act="qall">Open your list</button></div></div>`;
+}
+
+/* ---------- Where you give up ---------- */
+function stQuitPanel(){
+  const dnf = Object.entries(S.shelf).filter(([,e])=>e.st==="dnf").map(([id,e])=>({b:book(id), e})).filter(x=>x.b);
+  if(dnf.length<2) return "";
+  const read = readBooks(), all = dnf.length + read.length;
+  const B = [["First 10%",0,10],["10–25%",10,25],["25–50%",25,50],["Past halfway",50,101]];
+  const withPct = dnf.filter(x=>x.e.pct!=null);
+  const lane = {}, laneAll = {}; dnf.forEach(x=>{ if(x.b.lane) lane[x.b.lane]=(lane[x.b.lane]||0)+1; }); [...read.map(b=>b.lane), ...dnf.map(x=>x.b.lane)].forEach(l=>{ if(l) laneAll[l]=(laneAll[l]||0)+1; });
+  const worst = Object.entries(lane).filter(([l,n])=>n>=2).map(([l,n])=>[l, n/laneAll[l]]).sort((a,b)=>b[1]-a[1])[0];
+  const why = {}; dnf.forEach(x=>{ if(x.e.why) { const k = x.e.why.split(":")[0]; why[k]=(why[k]||0)+1; } });
+  return `<div class="panel block"><h3>Where you give up</h3><p class="muted small">${plural(dnf.length,"book")} you didn't finish, ${pct(dnf.length,all)}% of everything you've started.</p>
+    ${withPct.length>=2?`<p class="muted small" style="margin:.6rem 0 .4rem">How far in you stopped</p>${hbars(B.map(([l,lo,hi])=>({label:l, v:withPct.filter(x=>x.e.pct>=lo && x.e.pct<hi).length})),"")}`:""}
+    <ul class="insights" style="margin-top:.8rem">${withPct.length?`<li>You usually stop about <b>${Math.round(median(withPct.map(x=>x.e.pct)))}%</b> of the way in.</li>`:""}
+    ${worst?`<li>You drop <b>${esc(worst[0]==="Young adult"?"young adult":worst[0].toLowerCase())}</b> books most often: ${Math.round(worst[1]*100)}% of the ones you start.</li>`:""}</ul></div>`;
+}
+
+/* ---------- Series follow-through ---------- */
+function stSeriesPanel(){
+  const read = readBooks(), ser = {};
+  read.forEach(b=>{ const s = parseSeries(b.series); if(s) (ser[s.name] ||= []).push({k:s.k, r:b.r}); });
+  const started = Object.entries(ser).filter(([,v])=>v.some(x=>x.k===1));
+  if(started.length<2) return "";
+  const cont = started.filter(([,v])=>v.some(x=>x.k>=2));
+  const firsts = [], laters = []; Object.values(ser).forEach(v=>v.forEach(x=>{ if(x.r) (x.k===1?firsts:laters).push(x.r); }));
+  const avg = a => a.reduce((x,y)=>x+y,0)/a.length;
+  const deep = Object.entries(ser).map(([n,v])=>[n, Math.max(...v.map(x=>x.k)), v.length]).sort((a,b)=>b[2]-a[2])[0];
+  const pos = [1,2,3,4].map(k=>{ const r = []; Object.values(ser).forEach(v=>v.forEach(x=>{ if(x.r && (k<4 ? x.k===k : x.k>=4)) r.push(x.r); })); return {label:k<4?`Book ${k}`:"Book 4 on", v:r.length?avg(r):null, n:r.length}; }).filter(x=>x.n);
+  return `<div class="panel block"><h3>Series follow-through</h3>
+    <div class="kpis stkpis"><div class="kpi"><b>${pct(cont.length, started.length)}%</b><span>of series you started, you kept going</span></div><div class="kpi"><b>${deep?deep[2]:0}</b><span>books in your deepest run</span>${deep?`<span class="small sts">${esc(deep[0])}</span>`:""}</div></div>
+    ${pos.length>=2?`<p class="muted small" style="margin:.8rem 0 .4rem">Your average score by place in the series</p>${dotPlot(pos, TP.raw)}`:""}
+    ${firsts.length>=3 && laters.length>=3?`<p class="small" style="margin-top:.6rem">${Math.abs(avg(laters)-avg(firsts))*20<3?"You score sequels about the same as first books.":avg(laters)>avg(firsts)?`Sequels score <b>${Math.round((avg(laters)-avg(firsts))*20)} points higher</b> than first books for you: the series you stick with pay off.`:`Sequels score <b>${Math.round((avg(firsts)-avg(laters))*20)} points lower</b> than first books for you.`}</p>`:""}
+    <div class="actions"><a class="btn ghost" href="#series">Open the series tracker</a></div></div>`;
+}
+
+/* ---------- Old vs. new ---------- */
+function stAgePanel(){
+  const dec = b => !b.y ? null : b.y<1900 ? "Before 1900" : b.y<1950 ? "1900–49" : b.y<1980 ? "1950–79" : b.y<2000 ? "1980–99" : b.y<2010 ? "2000s" : b.y<2020 ? "2010s" : "2020s";
+  const rows = groupAvg(RATED, dec, ["Before 1900","1900–49","1950–79","1980–99","2000s","2010s","2020s"]);
+  if(rows.length<2) return "";
+  const fresh = RATED.filter(b=>b.y && b.fin && +b.fin.slice(0,4)-b.y<=1).length, gap = median(RATED.filter(b=>b.y && b.fin).map(b=>+b.fin.slice(0,4)-b.y));
+  return `<div class="panel block"><h3>Old vs. new books</h3><p class="muted small">Your average score by when the book came out.</p>${dotPlot(rows, TP.raw)}
+    ${gap!=null?`<p class="small" style="margin-top:.6rem">The typical book you read was <b>${plural(Math.round(gap),"year")} old</b> when you read it${fresh?`, and ${fresh} ${fresh===1?"was":"were"} brand new (out that year or the year before)`:""}.</p>`:""}</div>`;
+}
+
+/* ---------- Where your books take you ---------- */
+const ST_US = "United States|America\\b|U\\.S\\.|USA|New York|Brooklyn|Manhattan|Harlem|Long Island|Washington|D\\.C\\.|Los Angeles|Hollywood|California|Silicon Valley|San Francisco|Berkeley|Chicago|Boston|Texas|Houston|Austin|Maine|Virginia|Massachusetts|New Jersey|Florida|Miami|Montana|North Carolina|South Carolina|Charleston|Vermont|Colorado|Seattle|Ohio|Connecticut|Georgia|Atlanta|Savannah|Alabama|Pennsylvania|Philadelphia|Pittsburgh|Mississippi|Wyoming|New Orleans|Louisiana|Idaho|Illinois|Baltimore|Maryland|Kentucky|Las Vegas|Nevada|Minnesota|Michigan|Detroit|Wisconsin|Milwaukee|Oklahoma|Utah|New Hampshire|Kansas|Arizona|Phoenix|Oregon|Portland|Nebraska|Omaha|Alaska|Hawaii|Tennessee|Memphis|Nashville|Indiana|Missouri|St\\. Louis|Iowa|Arkansas|New Mexico|Los Alamos|Rhode Island|Dakota|Appalachia|Midwest|New England|Navajo|Wall Street|American West|Castle Rock|Richmond|Indianapolis";
+const ST_PLACES = [["United States",ST_US],["United Kingdom","England|English|London|Britain|British|Scotland|Scottish|Wales|Welsh|Oxford|Cambridge|Yorkshire|Cornwall|Kent\\b|Edinburgh|Glasgow|Shetland|Devon|Sussex|Surrey|Essex|Norfolk|Hampshire|Bath\\b|Liverpool|Birmingham|Manchester|Cotswolds|Highlands|Northern Ireland|Belfast"],
+  ["Ireland","Ireland|Irish|Dublin|Enniscorthy|Cork\\b|Galway"],["France","France|French|Paris|Normandy|Provence|Marseille|Lyon"],["Italy","Italy|Italian|Rome|Roman|Sicily|Venice|Florence|Naples|Milan|Tuscany"],["Germany","Germany|German|Berlin|Munich|Hamburg|Bavaria"],
+  ["Russia","Russia|Moscow|St\\. Petersburg|Soviet|Siberia|Leningrad"],["Spain","Spain|Spanish|Madrid|Barcelona|Seville|Andalusia"],["Sweden","Sweden|Swedish|Stockholm|Ystad"],["Norway","Norway|Oslo|Bergen"],["Denmark","Denmark|Copenhagen"],["Finland","Finland|Helsinki"],["Iceland","Iceland|Reykjavik"],
+  ["Netherlands","Netherlands|Amsterdam|Holland"],["Switzerland","Switzerland|Swiss|Geneva|Zurich"],["Austria","Austria|Vienna"],["Czechia","Prague|Czech|Bohemia"],["Poland","Poland|Warsaw|Krakow"],["Hungary","Hungary|Budapest"],["Greece","Greece|Greek|Athens|Crete|Troy"],
+  ["Turkey","Turkey|Istanbul|Constantinople"],["Israel","Israel|Jerusalem|Tel Aviv"],["Lebanon","Lebanon|Beirut"],["Egypt","Egypt|Cairo"],["Iran","Iran|Persia|Tehran"],["Iraq","Iraq|Baghdad"],["Afghanistan","Afghanistan|Kabul"],["Saudi Arabia","Saudi"],
+  ["India","India|Mumbai|Bombay|Delhi|Calcutta|Kolkata"],["China","China|Chinese|Beijing|Shanghai"],["Hong Kong","Hong Kong"],["Japan","Japan|Tokyo|Kyoto|Osaka"],["Korea","Korea|Seoul"],["Vietnam","Vietnam|Saigon|Hanoi"],["Thailand","Thailand|Bangkok"],
+  ["Australia","Australia|Sydney|Melbourne|New South Wales|Queensland"],["New Zealand","New Zealand"],["Canada","Canada|Quebec|Montreal|Toronto|Ontario|Vancouver|Alberta|Nova Scotia|Prince Edward Island|Three Pines"],["Mexico","Mexico\\b|Mexican"],["Cuba","Cuba|Havana"],
+  ["Colombia","Colombia|Bogot"],["Brazil","Brazil|Rio de|São Paulo"],["Argentina","Argentina|Buenos Aires"],["Chile","Chile\\b"],["Peru","Peru\\b|Lima\\b"],["Nigeria","Nigeria|Lagos"],["South Africa","South Africa|Johannesburg|Cape Town"],["Botswana","Botswana|Gaborone"],
+  ["Congo","Congo"],["Kenya","Kenya|Nairobi"],["Antarctica","Antarctica"]].map(([c,re])=>[c, new RegExp("\\b(?:"+re+")","i")]);
+function stCountries(b){
+  const s = String(b.set||""), noNM = s.replace(/New Mexico/g,""), noNSW = s.replace(/New South Wales/g,"");
+  return ST_PLACES.filter(([c,re])=>re.test(c==="Mexico" ? noNM : c==="United Kingdom" ? noNSW : s)).map(([c])=>c);
+}
+function stPlacesPanel(){
+  const read = readBooks(); if(read.length<5) return "";
+  const c = {}, other = read.filter(b=>{ const cs = stCountries(b); cs.forEach(x=>c[x]=(c[x]||0)+1); return !cs.length && ["I","F"].includes(b.era); }).length;
+  const rows = Object.entries(c).sort((a,b)=>b[1]-a[1]); if(rows.length<2) return "";
+  const Y = String(new Date().getFullYear()), thisY = new Set(read.filter(b=>b.fin && b.fin.startsWith(Y)).flatMap(stCountries));
+  return `<div class="panel block"><h3>Where your books take you</h3><p class="muted small">Countries your books are set in, from each book's setting. A book can visit more than one.</p>
+    <div class="kpis stkpis"><div class="kpi"><b>${rows.length}</b><span>countries visited</span></div><div class="kpi"><b>${thisY.size}</b><span>so far in ${Y}</span></div></div>
+    <div style="margin-top:.9rem">${hbars(rows.slice(0,8).map(([l,v])=>({label:l, v}))," books")}</div>
+    ${rows.length>8?`<p class="small muted" style="margin-top:.6rem">Also: ${rows.slice(8).map(([l])=>esc(l)).join(", ")}.</p>`:""}
+    ${other?`<p class="small" style="margin-top:.4rem">Plus ${plural(other,"trip")} to invented worlds and the future.</p>`:""}</div>`;
+}
+
+/* ---------- Award checklists ---------- */
+const ST_AWARDS = [["Pulitzer Prize",/Pulitzer/],["Booker Prize",/Booker/],["Hugo Award",/Hugo/],["Nebula Award",/Nebula/],["National Book Award",/National Book Award/],["Edgar Award",/Edgar/],["Bram Stoker Award",/Stoker/],["Locus Award",/Locus/],["Newbery Medal",/Newbery/],["World Fantasy Award",/World Fantasy/],["Dagger awards",/Dagger/],["Arthur C. Clarke Award",/Clarke Award|Clarke and|and Arthur C\. Clarke/],["Women's Prize",/Women's Prize|Orange Prize/]];
+function stAwardsPanel(){
+  const done = id => ["read"].includes(status(id));
+  const rows = ST_AWARDS.map(([n,re])=>{ const all = CAT.filter(b=>re.test(b.aw||"")); const r = all.filter(b=>done(b.id)).length;
+    const next = RATED.length>=3 ? all.filter(b=>!status(b.id)).sort((a,b)=>fit(b.id).pred-fit(a.id).pred)[0] : null; return {n, all:all.length, r, next}; }).filter(x=>x.all>=5);
+  const any = rows.filter(x=>x.r); if(!any.length) return "";
+  rows.sort((a,b)=>(b.r/b.all)-(a.r/a.all) || b.all-a.all);
+  return `<div class="panel block"><h3>Award checklists</h3><p class="muted small">Award winners in the catalog you've read, with the next one Bookshelf thinks you'd like most.</p>
+    <div class="chart">${rows.slice(0,7).map(x=>`<div class="hbar" data-tip="${esc(x.n)}: ${x.r} of ${x.all}"><span class="lab">${esc(x.n)}</span><span class="track"><i style="width:${(x.r/x.all*100).toFixed(1)}%"></i></span><span class="val">${x.r}/${x.all}</span></div>${x.next?`<div class="stnext small muted">next: <a href="#book=${encodeURIComponent(x.next.id)}">${esc(x.next.t)}</a> · ${pt(fit(x.next.id).pred)}</div>`:""}`).join("")}</div></div>`;
+}
+
+/* ---------- Taste match with friends ---------- */
+const ST_FR = {};
+function stFriendsPanel(){ return Object.keys(S.friends||{}).length && RATED.length>=3 ? `<div class="panel block"><h3>Taste match with friends</h3><div id="st-friends"><p class="muted small">Comparing…</p></div></div>` : ""; }
+async function stFriendsDraw(){
+  const h = document.getElementById("st-friends"); if(!h) return;
+  const rows = [];
+  for(const [k,f] of Object.entries(S.friends)){
+    try{ if(!ST_FR[f.code]) ST_FR[f.code] = cleanFriend(await unpack(f.code)); const F = ST_FR[f.code]; if(!F) continue;
+      const m = tasteMatch(F); if(!m) continue;
+      const loved = m.both.filter(x=>x.r>=4.25 && entry(x.id).r>=4.25).sort((a,b)=>(b.r+entry(b.id).r)-(a.r+entry(a.id).r))[0];
+      const split = m.both.filter(x=>Math.abs(x.r-entry(x.id).r)>=1.25).sort((a,b)=>Math.abs(b.r-entry(b.id).r)-Math.abs(a.r-entry(a.id).r))[0];
+      rows.push({name:f.name||F.name, code:f.code, m, loved, split});
+    }catch(e){}
+  }
+  if(!document.body.contains(h)) return;
+  if(!rows.length){ h.innerHTML = `<p class="muted small">Your saved friends haven't rated enough of the same books yet.</p>`; return; }
+  rows.sort((a,b)=>b.m.score-a.m.score);
+  h.innerHTML = `<p class="muted small">From the books you've both rated, for each friend shelf saved on this device.</p><div class="chart">${rows.map(r=>`<div class="hbar"><span class="lab"><a href="#friend=${r.code}">${esc(r.name)}</a></span><span class="track"><i style="width:${r.m.score}%"></i></span><span class="val">${r.m.score}</span></div>
+    <div class="stnext small muted">${esc(r.m.label)} · ${plural(r.m.both.length,"book")} in common${r.loved?` · you both loved <b>${esc(r.loved.b.t)}</b>`:""}${r.split?` · split on <b>${esc(r.split.b.t)}</b> (you ${pt(entry(r.split.id).r)}, them ${pt(r.split.r)})`:""}</div>`).join("")}</div>`;
+}

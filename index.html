@@ -394,6 +394,19 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 .stcol .stv{color:var(--hi)}
 .stcol .stl{padding-top:.2rem;white-space:nowrap;overflow:visible}
 .stkpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.stheat{display:grid;gap:3px;align-items:center;font-size:.8rem;margin-top:.5rem}
+.stheat .sthd{text-align:center;color:var(--muted);font-size:.72rem}
+.stheat .stlab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:.4rem}
+.stcell{display:block;text-align:center;padding:.35rem 0;font-variant-numeric:tabular-nums;font-size:.75rem}
+.strec{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem 1.2rem;margin-top:.6rem}
+@media (min-width:700px){.strec{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.strec .kpi span{display:block}
+.stkpis .kpi .sts,.strec .kpi a,.strec .kpi .sts{display:block;margin-top:.15rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:none;color:var(--ink)}
+.stbets{list-style:none;margin:.6rem 0 0;padding:0;display:grid;gap:.6rem}
+.stbets li{display:grid;grid-template-columns:auto 1fr;gap:.8rem;align-items:center}
+.stnext{margin:-.2rem 0 .4rem;line-height:1.45}
+#st-friends .chart{margin-top:.6rem}
+.stnext b{font-weight:500;color:var(--ink)}
 .stfind{border-color:var(--accent)}
 @media (max-width:520px){.dotrow,.axis{grid-template-columns:minmax(5.5rem,8rem) 1fr 4.2rem;gap:.5rem}.hbar{grid-template-columns:minmax(5rem,8rem) 1fr 4.4rem;gap:.5rem}.axis div span:nth-child(even){visibility:hidden}}
 </style>
