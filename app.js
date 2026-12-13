@@ -315,7 +315,13 @@ function setPage(id, page){
 }
 
 /* ---------- small UI helpers ---------- */
-let toastT; function toast(msg){ const t=$("#toast"); t.textContent=msg; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true, 3200); }
+// A short message at the bottom of the screen. With an action ({label, fn}) it shows a button, such as Undo, and stays a little longer.
+let toastT, toastFn = null;
+function toast(msg, act){
+  const t=$("#toast"); toastFn = act ? act.fn : null;
+  t.innerHTML = esc(msg) + (act ? ` <button class="toastbtn" data-act="toastact">${esc(act.label)}</button>` : "");
+  t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>{ t.hidden=true; toastFn=null; }, act ? (act.ms||7000) : 3200);
+}
 const OPEN = new Set();
 document.addEventListener("toggle", e=>{ const d=e.target; if(d.classList && d.classList.contains("bk")) d.open ? OPEN.add(d.dataset.key) : OPEN.delete(d.dataset.key); }, true);
 
@@ -1229,7 +1235,7 @@ function renderDiscoverResults(){
 const UI = Object.assign({grid:false}, (()=>{ try{ return JSON.parse(localStorage.getItem("bookshelf-ui"))||{}; }catch(e){ return {}; } })());
 const saveUI = () => { try{ localStorage.setItem("bookshelf-ui", JSON.stringify(UI)); }catch(e){} };
 const viewToggle = () => `<div class="chips" role="group" aria-label="View"><button class="chip" data-grid="0" aria-pressed="${!UI.grid}">List</button><button class="chip" data-grid="1" aria-pressed="${UI.grid}">Covers</button></div>`;
-const MB = {tab:"read", sort:"recent", onlySparse:false, fmt:"any"};
+const MB = {tab:"read", sort:"recent", onlySparse:false, fmt:"any", limit:50};
 function renderMyBooks(){
   const groups = {read:[],reading:[],want:[],dnf:[],passed:[]};
   Object.entries(S.shelf).forEach(([id,e])=>{ const b=book(id); if(b && groups[e.st]) groups[e.st].push(b); });
@@ -1237,7 +1243,7 @@ function renderMyBooks(){
   if(MB.onlySparse) list = list.filter(isSparse);
   if(MB.fmt!=="any") list = list.filter(b=>(S.shelf[b.id]||{}).fmt===MB.fmt);
   const e = id => S.shelf[id] || {};
-  const sorts = {recent:(a,b)=>String(e(b.id).fin||e(b.id).stop||e(b.id).at||"").localeCompare(String(e(a.id).fin||e(a.id).at||"")), rating:(a,b)=>(e(b.id).r||0)-(e(a.id).r||0), fit:(a,b)=>fit(b.id).score-fit(a.id).score, title:(a,b)=>a.t.localeCompare(b.t), pages:(a,b)=>(a.p||0)-(b.p||0)};
+  const sorts = {recent:(a,b)=>String(e(b.id).fin||e(b.id).stop||e(b.id).at||"").localeCompare(String(e(a.id).fin||e(a.id).stop||e(a.id).at||"")), rating:(a,b)=>(e(b.id).r||0)-(e(a.id).r||0), fit:(a,b)=>fit(b.id).score-fit(a.id).score, title:(a,b)=>a.t.localeCompare(b.t), pages:(a,b)=>(a.p||0)-(b.p||0)};
   list.sort(sorts[MB.sort]||sorts.recent);
   const labels = {read:"Read",reading:"Reading",want:"Want to read",dnf:"Didn't finish",passed:"Not for me"};
   const sortOpts = MB.tab==="read" ? [["recent","Recently finished"],["rating","Your score"],["title","Title"],["pages","Shortest first"]] : [["recent","Recently added"],["fit","Best fit"],["title","Title"],["pages","Shortest first"]];
@@ -1250,7 +1256,7 @@ function renderMyBooks(){
     ${queue().map((id,i,q)=>{ const b = book(id); return `<div class="qrow">${coverEl(b)}<span class="qt"><b>${i+1}. <a href="#book=${encodeURIComponent(id)}">${esc(b.t)}</a></b><br><span class="muted small">${esc(b.a)}${b.p?` · ${fmt(b.p)} pages`:""}${RATED.length?` · predicted ${pt(fit(id).pred)}`:""}</span></span><span class="qacts">${i>0?`<button class="btn quiet" data-act="qup" data-id="${id}" aria-label="Move up">↑</button>`:""}${i<q.length-1?`<button class="btn quiet" data-act="qdown" data-id="${id}" aria-label="Move down">↓</button>`:""}<button class="btn quiet" data-act="qremove" data-id="${id}" aria-label="Take out of Up Next">✕</button></span></div>`; }).join("")}</div>`:""}
   ${MB.onlySparse?`<p class="notice">Showing books that need quick details. <a href="#mybooks" data-act="allbooks">Show all</a></p>`:""}
   <div class="resultbar"><span class="muted small">${list.length} book${list.length===1?"":"s"}</span>${viewToggle()}</div>
-  ${list.length?(UI.grid?`<div class="grid-covers">${list.map(b=>tile(b)).join("")}</div>`:`<ul class="books">${list.map(b=>bookCard(b,{ctx:"mb"})).join("")}</ul>`):`<p class="empty">${MB.tab==="read"?"Books you finish go here. Tap “Add a book” to log ones you've already read.":MB.tab==="want"?"Your to-read list is empty. Add books from Discover or Browse.":MB.tab==="reading"?"Nothing in progress.":MB.tab==="dnf"?"Books you stop partway go here, with where you stopped. Open a book and tap “Didn't finish”.":"Books you pass on go here and stop showing up in recommendations."}</p>`}`;
+  ${list.length?(UI.grid?`<div class="grid-covers">${list.slice(0,MB.limit).map(b=>tile(b)).join("")}</div>`:`<ul class="books">${list.slice(0,MB.limit).map(b=>bookCard(b,{ctx:"mb"})).join("")}</ul>`)+(list.length>MB.limit?`<button class="btn ghost" data-act="mbmore">Show more (${fmt(list.length-MB.limit)} left)</button>`:""):`<p class="empty">${MB.tab==="read"?"Books you finish go here. Tap “Add a book” to log ones you've already read.":MB.tab==="want"?"Your to-read list is empty. Add books from Discover or Browse.":MB.tab==="reading"?"Nothing in progress.":MB.tab==="dnf"?"Books you stop partway go here, with where you stopped. Open a book and tap “Didn't finish”.":"Books you pass on go here and stop showing up in recommendations."}</p>`}`;
 }
 
 /* ---------- Browse ---------- */
@@ -1952,7 +1958,7 @@ document.addEventListener("click", e=>{
   if(d.act==="usegra"){ let n=0; Object.values(S.shelf).forEach(e=>{ if(e.st==="read" && !e.fin && e.gra){ e.fin = e.gra; n++; } }); save(); changed(); toast(`Added ${n} finish dates.`); return; }
   if(d.act==="sugno" && d.c){ delete S.suggest[d.c]; save(); renderCleanup(); return; }
   if(d.year){ YEAR = +d.year; renderYear(); return; }
-  if(d.mbtab){ MB.tab=d.mbtab; MB.onlySparse=false; renderMyBooks(); return; }
+  if(d.mbtab){ MB.tab=d.mbtab; MB.onlySparse=false; MB.limit=50; renderMyBooks(); return; }
   // browse
   if(d.blane){ toggleIn(BS.lanes,d.blane); t.setAttribute("aria-pressed",BS.lanes.includes(d.blane)); BS.limit=60; renderBrowseResults(); return; }
   if(d.btag){ toggleIn(BS.tags,d.btag); t.setAttribute("aria-pressed",BS.tags.includes(d.btag)); BS.limit=60; renderBrowseResults(); return; }
@@ -1995,9 +2001,11 @@ document.addEventListener("click", e=>{
   if(act==="findall"){ FS.all=!FS.all; renderDiscoverResults(); }
   if(act==="bclear"){ Object.assign(BS,{q:"",lanes:[],len:"any",pace:"any",talk:"any",pov:"any",era:"any",series:"any",award:false,tags:[],hideShelf:false,limit:60}); renderBrowseControls(); renderBrowseResults(); }
   if(act==="bmore"){ BS.limit+=60; renderBrowseResults(); }
+  if(act==="mbmore"){ MB.limit+=50; renderMyBooks(); }
   if(act==="showsparse"){ MB.tab="read"; MB.onlySparse=true; dirty.add("mybooks"); location.hash="mybooks"; if(current==="mybooks") renderMyBooks(); }
   if(act==="allbooks"){ MB.onlySparse=false; renderMyBooks(); }
   if(act==="backup") downloadBackup();
+  if(act==="toastact"){ const f = toastFn; toastFn = null; $("#toast").hidden = true; if(f) f(); return; }
   if(act==="wplay") openWrapped(+d.y);
   if(act==="casemore"){ const c = t.previousElementSibling; if(c) c.classList.add("open"); t.hidden = true; }
   if(act==="wnext") nextSlide();
@@ -2061,8 +2069,8 @@ document.addEventListener("change", async e=>{
   if(id==="p-read"){ PQ.read = t.checked; renderPremise(); return; }
   if(id==="f-conf"){ FS.conf=t.value; renderDiscoverResults(); return; }
   if(id==="sc-sort"){ SC.sort=t.value; SC.order=null; renderScores(); return; }
-  if(id==="mb-sort"){ MB.sort=t.value; renderMyBooks(); return; }
-  if(id==="mb-fmt"){ MB.fmt=t.value; renderMyBooks(); return; }
+  if(id==="mb-sort"){ MB.sort=t.value; MB.limit=50; renderMyBooks(); return; }
+  if(id==="mb-fmt"){ MB.fmt=t.value; MB.limit=50; renderMyBooks(); return; }
   const bmap = {"b-sort":"sort","b-len":"len","b-pace":"pace","b-talk":"talk","b-pov":"pov","b-era":"era","b-series":"series"};
   if(bmap[id]){ BS[bmap[id]]=t.value; BS.limit=60; renderBrowseResults(); return; }
   if(id==="b-award"){ BS.award=t.checked; renderBrowseResults(); return; }

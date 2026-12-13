@@ -40,7 +40,8 @@ Everything you enter is saved in your own browser on your own device. Nothing is
 - `catalog-new.js` — books added by hand on top of the generated catalog (recent releases and missing series entries). The block between the EXPANSION markers is generated from batch files; add books outside it or via the editor.
 - `catalog-fields.js` — extra fields for every book, keyed by id: sub-genre family, tone (cozy to bleak), audience (adult, YA, middle grade) and heat level for romance, plus extra theme words. Generated.
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` — offline support and home-screen install
+- `fonts/` — JetBrains Mono and Literata, served from this site so they work offline
 
 ## Updating
 
-To add books or change anything, replace the files in this repository with new versions. Change the `VERSION` line in `sw.js` each time so phones pick up the update.
+To add books or change anything, replace the files in this repository with new versions. There's no version number to bump: the app opens from its offline copy, checks every file in the background, and offers a reload when something changed. If you add a new file the app needs, add it to `FILES` in `sw.js`.

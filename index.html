@@ -11,10 +11,46 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300..700&family=Literata:opsz,wght@7..72,400..600&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/jetbrainsmono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* Fonts are served from this site (SIL Open Font License, see fonts/README.md) so they work offline and nothing is sent to Google. */
+/* JetBrains Mono, latin-ext */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url(fonts/jetbrainsmono-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* JetBrains Mono, latin */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url(fonts/jetbrainsmono-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Literata, latin-ext */
+@font-face {
+  font-family: 'Literata';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(fonts/literata-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Literata, latin */
+@font-face {
+  font-family: 'Literata';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(fonts/literata-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 /* Stacks terminal: a library catalogue computer. Monospace for everything you operate,
    a book serif for titles (JetBrains Mono + Literata), one signal colour. To recolour, change --accent/--gold in both themes.
    Other palettes tried: phosphor #5CF29A/#17703F, ice #7CC8FF/#1C5DA6, coral #FF7B6B/#BC3426 (dark/light). */
@@ -312,6 +348,7 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 .menu{display:grid;gap:.2rem}
 .menu a,.menu button{display:flex;justify-content:space-between;align-items:center;padding:.75rem .6rem;border-radius:0;text-decoration:none;color:var(--ink);font-weight:400;background:none;border:0;border-bottom:1px dashed var(--rule);cursor:pointer;font-size:.92rem;width:100%;text-align:left}
 .menu a:hover,.menu button:hover{background:var(--panel)}
+.toastbtn{margin-left:.6rem;background:transparent;color:inherit;border:1px solid currentColor;padding:.15rem .6rem;font:inherit;font-weight:600;cursor:pointer}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--accent);color:var(--accent-ink);padding:.55rem .9rem;border-radius:0;font-size:.9rem;z-index:40;max-width:calc(100% - 32px)}
 
 /* Wrapped */
@@ -475,7 +512,12 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 <script src="stats.js"></script>
 <script src="app.js"></script>
 <script>
-if("serviceWorker" in navigator && location.protocol==="https:"){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+  // The offline copy opens instantly; when a newer version has downloaded in the background, offer to switch.
+  let told = false;
+  navigator.serviceWorker.addEventListener("message", e=>{ if(e.data && e.data.type==="updated" && !told && typeof toast==="function"){ told = true; toast("A new version of Bookshelf is ready.", {label:"Reload", fn:()=>location.reload(), ms:15000}); } });
+}
 </script>
 </body>
 </html>
