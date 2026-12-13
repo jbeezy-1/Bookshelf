@@ -235,7 +235,7 @@ function stShiftPanel(){
   const share = (y, l) => byY[y].filter(b=>b.lane===l).length / byY[y].length * 100;
   const max = Math.max(...lanes.flatMap(l=>periods.map(y=>share(y,l))), 1);
   let big = null; lanes.forEach(l=>{ const a = share(periods[0],l), z = share(periods[periods.length-1],l); if(!big || Math.abs(z-a)>Math.abs(big.d)) big = {l, a, z, d:z-a}; });
-  const cell = v => `<span class="stcell" style="background:color-mix(in srgb,var(--accent) ${Math.round(8+v/max*92)}%,var(--paper));color:${v/max>0.55?"var(--accent-ink)":"var(--ink)"}">${Math.round(v)}%</span>`;
+  const cell = v => `<span class="stcell" style="background:color-mix(in srgb,var(--accent) ${Math.round(8+v/max*92)}%,var(--paper))"><b>${Math.round(v)}%</b></span>`;
   return `<div class="panel block"><h3>Your genre mix over time</h3><p class="muted small">Each genre's share of the books you finished each year. The darker the cell, the bigger the share.</p>
     <div class="stheat" style="grid-template-columns:minmax(5.5rem,9rem) repeat(${periods.length},minmax(0,1fr))"><span></span>${periods.map(y=>`<span class="sthd">${y}</span>`).join("")}
     ${lanes.map(l=>`<span class="stlab">${esc(l)}</span>${periods.map(y=>`<span data-tip="${esc(l)}, ${y}: ${byY[y].filter(b=>b.lane===l).length} of ${byY[y].length} books">${cell(share(y,l))}</span>`).join("")}`).join("")}</div>

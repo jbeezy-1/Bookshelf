@@ -31,7 +31,12 @@ Everything you enter is saved in your own browser on your own device. Nothing is
 ## Files
 
 - `index.html` — the page and its styles
-- `app.js` — the app
+- `app-core.js` — reader state, saving, predictions glue, series, Up Next, shared helpers
+- `app-home.js` — onboarding, Home, the bookcase, goal, Year in review and Wrapped
+- `app-discover.js` — Discover, describe-it search and mood search
+- `app-pages.js` — My books, Browse, My taste, series tracker, clean up, book page, Quick-rate, Edit scores, Profile
+- `stats.js` — the extra My taste charts and findings
+- `app.js` — search, add-a-book, Goodreads import, routing, taps and keys, share and device links; starts the app
 - `model.js` — themes, genres and the recommendation model
 - `catalog.js` — the book catalog (generated; one row per book)
 - `catalog-tags.js` — extra themes for books in `catalog.js` (every book now has at least four)
@@ -39,8 +44,10 @@ Everything you enter is saved in your own browser on your own device. Nothing is
 - `editor.html` — catalog editor for the site owner: fill in a book, download the updated `catalog-new.js`, upload it
 - `catalog-new.js` — books added by hand on top of the generated catalog (recent releases and missing series entries). The block between the EXPANSION markers is generated from batch files; add books outside it or via the editor.
 - `catalog-fields.js` — extra fields for every book, keyed by id: sub-genre family, tone (cozy to bleak), audience (adult, YA, middle grade) and heat level for romance, plus extra theme words. Generated.
+- `tests/` — smoke test run on every pull request (`.github/workflows/smoke.yml`)
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` — offline support and home-screen install
+- `fonts/` — JetBrains Mono and Literata, served from this site so they work offline
 
 ## Updating
 
-To add books or change anything, replace the files in this repository with new versions. Change the `VERSION` line in `sw.js` each time so phones pick up the update.
+To add books or change anything, replace the files in this repository with new versions. There's no version number to bump: the app opens from its offline copy, checks every file in the background, and offers a reload when something changed. If you add a new file the app needs, add it to `FILES` in `sw.js`.
