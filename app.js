@@ -126,7 +126,7 @@ function softEvidence(){
   return out;
 }
 let _m0 = null; const TP0mean = () => _m0 ?? 3.9;
-function recompute(){
+function recompute(){ clearSimCache();
   const hl = halfLife();
   RATED = readBooks().filter(b=>b.r>0).map(b=>({...b, rw: ageWeight(ageYears(b), hl)}));
   _m0 = tasteProfile(RATED).mean;

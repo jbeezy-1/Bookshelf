@@ -145,26 +145,47 @@ function setTagWeights(books){
 const idf = t => TAG_IDF[t] || 2;
 
 // Similarity over the details both books have. Missing details are skipped, not guessed.
+// Each book's comparable details are worked out once and cached (cleared whenever the app recomputes), and the
+// weight totals once per weight set, because similarity runs catalog × ratings times after every score change.
+let SIMC = new WeakMap(), SIMW = null;
+function clearSimCache(){ SIMC = new WeakMap(); SIMW = null; }
+function simVec(b){
+  let v = SIMC.get(b); if(v) return v;
+  const tags = b.tags || [], ti = tags.map(t=>idf(t)), tset = new Map(); tags.forEach((t,i)=>tset.set(t, ti[i]));
+  let tsum = 0; tset.forEach(w=>tsum+=w);
+  const tone = TONES.indexOf(b.tone), len = lenIdx(b.p);
+  v = {fam:subFamily(b), lane:b.lane||null, tset, tsum, ntags:tags.length, pov:povClass(b), pace:b.pace||0, talk:b.talk||0,
+       len, era:b.era||null, tone, aud:b.aud||null};
+  SIMC.set(b, v); return v;
+}
+function simWeights(W){
+  if(SIMW && SIMW.W===W && SIMW.opt===MODEL.optional) return SIMW;
+  const opt = MODEL.optional, full = Object.entries(W).reduce((a,[k,v])=>opt.includes(k)?a:a+(v||0),0);
+  const o = {}; for(const k in W) o[k] = opt.includes(k);
+  SIMW = {W, opt:MODEL.optional, full, isOpt:o}; return SIMW;
+}
 function similarity(c, r, skip){
-  const W = MODEL.active || MODEL.weights; let s=0, tot=0, optTot=0;
-  const add = (k, v) => { if(skip===k || !W[k] || v===null || v===undefined || Number.isNaN(v)) return; s += W[k]*v; tot += W[k]; if(MODEL.optional.includes(k)) optTot += W[k]; };
-  const fc = subFamily(c), fr = subFamily(r); if(fc && fr) add("fam", fc===fr ? 1 : 0);
-  if(c.lane && r.lane) add("lane", c.lane===r.lane ? 1 : 0);
-  if(c.tags.length && r.tags.length){
-    const a = new Set(c.tags), b = new Set(r.tags); let inter=0, uni=0;
-    a.forEach(x=>{ const w = idf(x); uni += w; if(b.has(x)) inter += w; }); b.forEach(x=>{ if(!a.has(x)) uni += idf(x); });
+  const W = MODEL.active || MODEL.weights, sw = simWeights(W), O = sw.isOpt; let s=0, tot=0, optTot=0;
+  const A = simVec(c), B = simVec(r);
+  const add = (k, v) => { const w = W[k]; if(skip===k || !w || v===null || v===undefined || Number.isNaN(v)) return; s += w*v; tot += w; if(O[k]) optTot += w; };
+  if(A.fam && B.fam) add("fam", A.fam===B.fam ? 1 : 0);
+  if(A.lane && B.lane) add("lane", A.lane===B.lane ? 1 : 0);
+  if(A.ntags && B.ntags){
+    // weighted Jaccard: shared rare themes count more than shared common ones
+    let inter = 0; const [sm, lg] = A.tset.size <= B.tset.size ? [A.tset, B.tset] : [B.tset, A.tset];
+    sm.forEach((w,t)=>{ if(lg.has(t)) inter += w; });
+    const uni = A.tsum + B.tsum - inter;
     add("tags", uni ? inter/uni : 0);
   }
-  const pc = povClass(c), pr = povClass(r); if(pc && pr) add("pov", pc===pr ? 1 : 0);
-  if(c.pace && r.pace) add("pace", 1-Math.abs(c.pace-r.pace)/2);
-  if(c.talk && r.talk) add("talk", 1-Math.abs(c.talk-r.talk)/2);
-  const lc = lenIdx(c.p), lr = lenIdx(r.p); if(lc>=0 && lr>=0) add("length", 1-Math.abs(lc-lr)/4);
-  if(c.era && r.era) add("era", c.era===r.era ? 1 : 0);
-  const tc = TONES.indexOf(c.tone), tr = TONES.indexOf(r.tone); if(tc>=0 && tr>=0) add("tone", 1-Math.abs(tc-tr)/4);
-  if(c.aud && r.aud) add("aud", c.aud===r.aud ? 1 : 0);
+  if(A.pov && B.pov) add("pov", A.pov===B.pov ? 1 : 0);
+  if(A.pace && B.pace) add("pace", 1-Math.abs(A.pace-B.pace)/2);
+  if(A.talk && B.talk) add("talk", 1-Math.abs(A.talk-B.talk)/2);
+  if(A.len>=0 && B.len>=0) add("length", 1-Math.abs(A.len-B.len)/4);
+  if(A.era && B.era) add("era", A.era===B.era ? 1 : 0);
+  if(A.tone>=0 && B.tone>=0) add("tone", 1-Math.abs(A.tone-B.tone)/4);
+  if(A.aud && B.aud) add("aud", A.aud===B.aud ? 1 : 0);
   // Sparse comparisons are less trustworthy: scale by how much of the full picture we had (optional fields don't count).
-  const opt = MODEL.optional, full = Object.entries(W).reduce((a,[k,v])=>opt.includes(k)?a:a+(v||0),0);
-  return tot ? (s/tot) * (0.5 + 0.5*Math.min(1, (tot-optTot)/full)) : 0;
+  return tot ? (s/tot) * (0.5 + 0.5*Math.min(1, (tot-optTot)/sw.full)) : 0;
 }
 
 // Traits the dislike learner looks at: themes, a length band and pace. Dialogue level is deliberately left out,
@@ -200,16 +221,20 @@ function tasteProfile(rated, extras=[]){
   return {mean, raw, n, aff, sd, k, dis, likes, confNeg};
 }
 
+// The k highest-scoring items, best first (stable: earlier items win ties, as a sort would keep them).
+function topK(arr, k){ const out = []; for(const x of arr){ let i = out.length; while(i>0 && out[i-1].score < x.score) i--; if(i<k){ out.splice(i,0,x); if(out.length>k) out.pop(); } } return out; }
 function fitFor(c, rated, TP, prefs, neg=[]){
   const mean = TP.mean;
-  const sims = rated.map(r=>({r, score:similarity(c,r)})).sort((x,y)=>y.score-x.score);
+  // Only the closest three are needed in order, so pick them out instead of sorting every rating for every book.
+  const sims = rated.map(r=>({r, score:similarity(c,r)}));
+  const near3 = topK(sims, 3);
   let num=0, den=0;
   // Recent ratings count more than old ones (rw, set by the app), since taste drifts.
   sims.forEach(s=>{ const w = Math.pow(s.score, MODEL.neighborPower) * (prefs.favorites.includes(s.r.id) ? MODEL.favoriteWeight : 1) * (s.r.rw||1); num += w*(s.r.r-mean); den += w; });
   // Soft examples: books you didn't finish or passed on (less like this) and your want-to-read list (a little more like this).
   // Dialogue level is left out for the "less like this" ones: stopping one talky book shouldn't count against every talky book.
   const soft = neg.filter(n=>n.id!==c.id);
-  const negSims = soft.filter(n=>n.st!=="want").map(n=>({r:n, score:similarity(c,n,"talk")})).sort((x,y)=>y.score-x.score);
+  const negSims = soft.filter(n=>n.st!=="want").map(n=>({r:n, score:similarity(c,n,"talk")}));
   negSims.forEach(s=>{ const w = Math.pow(s.score, MODEL.neighborPower) * s.r.w; num += w*(Math.min(s.r.r, mean)-mean); den += w; });
   soft.filter(n=>n.st==="want").forEach(n=>{ const w = Math.pow(similarity(c,n), MODEL.neighborPower) * MODEL.wantWeight; num += w*MODEL.wantLift; den += w; });
   const knn = num/(den+MODEL.shrink);
@@ -249,7 +274,7 @@ function fitFor(c, rated, TP, prefs, neg=[]){
   if(prefs.length==="long" && L>=3) pred += MODEL.lengthBoost*K;
   if(prefs.series==="standalone" && !c.series) pred += MODEL.seriesBoost*K;
   if(prefs.series==="series" && c.series && !/stands alone/.test(c.series)) pred += MODEL.seriesBoost*K;
-  const top = sims[0] ? sims[0].score : 0;
+  const top = near3[0] ? near3[0].score : 0;
   // Unsure picks rank a little lower (see MODEL.far). Not applied until you've scored a few books.
   const farPen = rated.length>=3 ? MODEL.far.pen*Math.max(0, MODEL.far.at - top) : 0;
   const score = pred - farPen;              // uncapped, used for ranking
@@ -257,11 +282,11 @@ function fitFor(c, rated, TP, prefs, neg=[]){
   // Ratings are stored in star units (score/20): an 80 is 4.0. Fit stretches the prediction for ranking and rings.
   const fit = fitFromStars(score);
   const strong = known.filter(t=>TP.aff[t].n>=2 && TP.aff[t].avg>=(TP.raw||4)+0.25).sort((a,b)=>TP.aff[b].avg-TP.aff[a].avg);
-  const warn = negSims.find(s=>s.score>0.55) || null;
+  const nw = topK(negSims, 1)[0]; const warn = nw && nw.score>0.55 ? nw : null;
   // How much to trust the number: lots of close matches among your ratings, or a best guess?
   const close = sims.filter(s=>s.score>0.45).length;
   const conf = rated.length<5 ? "low" : (close>=3 && top>0.5) ? "high" : top>=0.35 ? "medium" : "low";
-  return {pred, score, fit, hooks, offLane, strong, near: sims.slice(0,3), warn, author, acclaim, conf, dislikes, top};
+  return {pred, score, fit, hooks, offLane, strong, near: near3, warn, author, acclaim, conf, dislikes, top};
 }
 
 // Per-reader weights: try scaling each detail up or down and keep what predicts this reader's own
