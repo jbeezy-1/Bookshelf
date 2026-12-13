@@ -2490,7 +2490,6 @@ window.BOOK_FIELDS = {
 "the-fires-of-heaven--jordan":{"fam":"epic-fantasy","tone":"tense","aud":"adult"},
 "equal-rites--pratchett":{"fam":"comic-fantasy","tone":"warm","aud":"adult"},
 "witches-abroad--pratchett":{"fam":"comic-fantasy","tone":"warm","aud":"adult"},
-"a-knight-of-the-seven-kingdoms--martin":{"fam":"epic-fantasy","tone":"warm","aud":"adult"},
 "the-year-of-the-locust--hayes":{"fam":"spy-thriller","tone":"tense","aud":"adult"},
 "hannibal--harris":{"fam":"psych-suspense","tone":"bleak","aud":"adult"},
 "the-unlikely-spy--silva":{"fam":"spy-thriller","tone":"tense","aud":"adult"},
