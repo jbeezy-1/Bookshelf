@@ -1,4 +1,5 @@
-/* Bookshelf catalog: 1497 books. Generated from cat/*.js — edit those, then rebuild.
+/* Bookshelf catalog, part 1 of 2: the original 1,497 books. Edit rows here directly (the old cat/*.js sources are retired).
+   More books are appended by catalog-new.js; per-book extras live in catalog-tags.js, catalog-blurbs.js and catalog-fields.js (see README).
    Row: [id, title, author, genre, sub-genre, pages, year, narration, era, dialogue 1-3, pace 1-3, series, themes, hook, setting, award] */
 const CATALOG_ROWS = [
 ["the-day-of-the-jackal--forsyth","The Day of the Jackal","Frederick Forsyth","Thriller","Political thriller",400,1971,"t","M",2,3,"","catmouse spy conspiracy globe","An assassin is hired to kill de Gaulle while a dogged detective races to find him first.","France and Europe, 1963",""],
