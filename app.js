@@ -510,7 +510,7 @@ function groupAvg(books, keyFn, order){
 let OB = {step:0, q:""};
 let GRMSG = "";
 function renderOnboard(){
-  const P = S.profile, steps = 5;
+  const P = S.profile, steps = 3;
   const bar = `<div class="steps" aria-hidden="true">${Array.from({length:steps},(_,i)=>`<i class="${i<=OB.step?"on":""}"></i>`).join("")}</div>`;
   let h = "";
   if(OB.step===0) h = `
@@ -520,28 +520,19 @@ function renderOnboard(){
     <div class="actions"><button class="btn big" data-ob="next">Get started</button><button class="btn ghost" data-ob="restore">Restore a backup</button></div>
     <p class="muted small">Use Goodreads? You can import your whole library in the next steps or any time from Profile.</p>`;
   if(OB.step===1) h = `
-    <div class="block"><div class="eyebrow">Step 1 of 4</div><h2>Which genres do you enjoy?</h2><p class="lede">Pick as many as you like. Recommendations lean toward these, but nothing's off-limits.</p></div>
+    <div class="block"><div class="eyebrow">Step 1 of 2</div><h2>Which genres do you enjoy?</h2><p class="lede">Pick as many as you like. Recommendations lean toward these, but nothing's off-limits.</p></div>
     <div class="chips">${LANES.map(l=>`<button class="chip" data-oblane="${l}" aria-pressed="${P.lanes.includes(l)}">${l}</button>`).join("")}</div>
     <div class="actions"><button class="btn big" data-ob="next">Next</button><button class="btn quiet" data-ob="back">Back</button></div>`;
   if(OB.step===2){
     const favs = P.favorites.map(book).filter(Boolean);
-    h = `<div class="block"><div class="eyebrow">Step 2 of 4</div><h2>Pick a few books you loved.</h2><p class="lede">Three to five is ideal. They're saved with a score of 100 and anchor your recommendations. Or import your Goodreads library instead.</p></div>
+    h = `<div class="block"><div class="eyebrow">Step 2 of 2</div><h2>Pick a few books you loved.</h2><p class="lede">Three to five is ideal. They're saved with a score of 100 and anchor your recommendations. Or import your Goodreads library instead.</p></div>
     <input type="search" id="ob-q" placeholder="Search by title or author" value="${esc(OB.q)}" aria-label="Search books">
     <ul class="results" id="ob-results"></ul>
     ${favs.length?`<div class="block"><h3>Your picks</h3><div class="chips">${favs.map(b=>`<button class="chip" aria-pressed="true" data-obfav="${b.id}" title="Remove">${esc(b.t)} ✕</button>`).join("")}</div></div>`:""}
     <div class="panel block"><h3>Or import from Goodreads</h3><p class="small">On goodreads.com, go to <b>My Books → Import and export → Export library</b>, then choose the file here.</p><input type="file" accept=".csv,text/csv" data-grfile="1" aria-label="Goodreads export"><p class="muted small" data-grmsg="1">${esc(GRMSG)}</p></div>
-    <div class="actions"><button class="btn big" data-ob="next">${favs.length||Object.keys(S.shelf).length?"Next":"Skip for now"}</button><button class="btn quiet" data-ob="back">Back</button></div>`;
+    <div class="actions"><button class="btn big" data-ob="done">${favs.length||Object.keys(S.shelf).length?"See my recommendations":"Skip for now"}</button><button class="btn quiet" data-ob="back">Back</button></div>
+    <p class="muted small">What hooks you, book length and series can be set any time in Profile.</p>`;
   }
-  if(OB.step===3) h = `
-    <div class="block"><div class="eyebrow">Step 3 of 4</div><h2>What hooks you in a book?</h2><p class="lede">Pick up to four. Books with these get a boost.</p></div>
-    <div class="chips">${HOOK_CHOICES.map(t=>`<button class="chip" data-obhook="${t}" aria-pressed="${P.hooks.includes(t)}">${esc(TAGS[t])}</button>`).join("")}</div>
-    <p class="muted small" id="ob-hookmsg">${P.hooks.length}/4 picked</p>
-    <div class="actions"><button class="btn big" data-ob="next">Next</button><button class="btn quiet" data-ob="back">Back</button></div>`;
-  if(OB.step===4) h = `
-    <div class="block"><div class="eyebrow">Step 4 of 4</div><h2>Last two quick ones.</h2></div>
-    <div class="ctrl"><span class="lbl">Book length</span><div class="chips">${[[null,"No preference"],["short","Shorter, under 400"],["medium","Middle, 350–500"],["long","Long, 500+"]].map(([v,l])=>`<button class="chip" data-oblen="${v}" aria-pressed="${P.length===v}">${l}</button>`).join("")}</div></div>
-    <div class="ctrl"><span class="lbl">Standalones or series?</span><div class="chips">${[["mix","Either"],["standalone","Standalones"],["series","I like a series"]].map(([v,l])=>`<button class="chip" data-obser="${v}" aria-pressed="${P.series===v}">${l}</button>`).join("")}</div></div>
-    <div class="actions"><button class="btn big" data-ob="done">See my recommendations</button><button class="btn quiet" data-ob="back">Back</button></div>`;
   $("#v-onboard").innerHTML = `<div class="onb">${bar}${h}</div>`;
   if(OB.step===2) renderObResults();
 }
@@ -1933,9 +1924,6 @@ document.addEventListener("click", e=>{
     return;
   }
   if(d.oblane){ toggleIn(S.profile.lanes, d.oblane); t.setAttribute("aria-pressed", S.profile.lanes.includes(d.oblane)); save(); return; }
-  if(d.obhook){ toggleIn(S.profile.hooks, d.obhook, 4); $$("[data-obhook]").forEach(x=>x.setAttribute("aria-pressed", S.profile.hooks.includes(x.dataset.obhook))); $("#ob-hookmsg").textContent=`${S.profile.hooks.length}/4 picked`; save(); return; }
-  if(d.oblen!==undefined){ S.profile.length = d.oblen==="null"?null:d.oblen; $$("[data-oblen]").forEach(x=>x.setAttribute("aria-pressed", x.dataset.oblen===d.oblen)); save(); return; }
-  if(d.obser){ S.profile.series = d.obser; $$("[data-obser]").forEach(x=>x.setAttribute("aria-pressed", x.dataset.obser===d.obser)); save(); return; }
   if(d.obfav){ const id=d.obfav, P=S.profile; if(P.favorites.includes(id)){ toggleIn(P.favorites,id); if(S.shelf[id]&&S.shelf[id].r===5) delete S.shelf[id]; } else { P.favorites.push(id); S.shelf[id] = {...(S.shelf[id]||{at:today()}), st:"read", r:5}; } save(); recompute(); renderOnboard(); return; }
   // shelf status
   if(d.st!==undefined && d.id){
