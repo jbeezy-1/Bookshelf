@@ -498,7 +498,7 @@ function dotPlot(rows, ref){
 }
 function hbars(rows, unit=""){
   const max = Math.max(...rows.map(r=>r.v), 1);
-  return `<div class="chart">${rows.map(r=>`<div class="hbar"><span class="lab" title="${esc(r.label)}">${esc(r.label)}</span><span class="track"><i style="width:${(r.v/max*100).toFixed(1)}%"></i></span><span class="val">${fmt(r.v)}${unit}</span></div>`).join("")}</div>`;
+  return `<div class="chart">${rows.map(r=>`<div class="hbar"><span class="lab" title="${esc(r.label)}">${esc(r.label)}</span><span class="track"><i style="width:${(r.v/max*100).toFixed(1)}%"></i></span><span class="val">${fmt(r.v)}${r.v===1 && unit===" books" ? " book" : unit}</span></div>`).join("")}</div>`;
 }
 function groupAvg(books, keyFn, order){
   const g={}; books.forEach(b=>{ const k=keyFn(b); if(k==null) return; (g[k] ||= []).push(b.r); });
@@ -515,7 +515,7 @@ function renderOnboard(){
   let h = "";
   if(OB.step===0) h = `
     <div class="block"><div class="eyebrow">Welcome</div><h1>Your own bookshelf.</h1>
-    <p class="lede">Track what you read, rate it, and get recommendations from about ${fmt(Math.floor(CAT.length/50)*50)} hand-described books, tuned to your taste. Everything you enter stays on this device.</p></div>
+    <p class="lede">Track what you read, rate it, and get recommendations from about ${fmt(Math.round(CAT.length/500)*500)} hand-described books, tuned to your taste. Everything you enter stays on this device.</p></div>
     <label class="ctrl"><span class="lbl">What should we call you? (optional)</span><input type="text" id="ob-name" value="${esc(P.name)}" placeholder="Your first name" autocomplete="given-name"></label>
     <div class="actions"><button class="btn big" data-ob="next">Get started</button><button class="btn ghost" data-ob="restore">Restore a backup</button></div>
     <p class="muted small">Use Goodreads? You can import your whole library in the next steps or any time from Profile.</p>`;
@@ -590,7 +590,7 @@ function renderHome(){
   const shelf = [...read].sort((a,b)=>String(a.fin||"0").localeCompare(String(b.fin||"0")));
   const series = seriesNext().sort((a,c)=>(status(c.b.id)==="want")-(status(a.b.id)==="want") || (c.avg||0)-(a.avg||0) || fit(c.b.id).score-fit(a.b.id).score).slice(0,4);
   $("#v-home").innerHTML = `
-  <div class="block"><div class="eyebrow">${P.name?esc(P.name)+"'s bookshelf":"Your bookshelf"}</div>
+  <div class="block"><div class="eyebrow">${P.name?`<span class="nm">${esc(P.name)}</span>'s bookshelf`:"Your bookshelf"}</div>
     <h1>${read.length ? `${fmt(pages)} pages. ${read.length} book${read.length===1?"":"s"}.` : "Let's find your next book."}</h1></div>
   ${!storageOK?`<p class="notice">This browser isn't letting Bookshelf save. Download a backup from Profile before closing the page.</p>`:""}
   ${safetyNotices()}
@@ -641,24 +641,6 @@ function homeTop(){
   }
   return list;
 }
-function insights(){
-  const out=[], avg=a=>a.reduce((s,b)=>s+b.r,0)/a.length;
-  const withP = RATED.filter(b=>b.p);
-  const hi = withP.filter(b=>b.r>=4.5), lo = withP.filter(b=>b.r<4.5);
-  if(hi.length && lo.length) out.push(`Your favorite books (90 and up) average <b>${fmt(hi.reduce((a,b)=>a+b.p,0)/hi.length)} pages</b>. The rest average ${fmt(lo.reduce((a,b)=>a+b.p,0)/lo.length)}.`);
-  const lanes = groupAvg(RATED,b=>b.lane).filter(x=>x.n>=2).sort((a,b)=>b.v-a.v);
-  if(lanes.length>=2) out.push(`Highest-rated genre: <b>${esc(lanes[0].label)}</b> at ${pt(lanes[0].v)} (${lanes[0].n} books). Lowest: ${esc(lanes[lanes.length-1].label)} at ${pt(lanes[lanes.length-1].v)}.`);
-  const fp = RATED.filter(b=>povClass(b)==="first"), tp = RATED.filter(b=>povClass(b)==="third");
-  if(fp.length>=2 && tp.length>=2) out.push(`First-person books average <b>${pt(avg(fp))}</b> vs ${pt(avg(tp))} for third person.`);
-  const fast = RATED.filter(b=>b.pace===3), slow = RATED.filter(b=>b.pace&&b.pace<3);
-  if(fast.length>=2 && slow.length>=2) out.push(`Fast-paced books average <b>${pt(avg(fast))}</b> vs ${pt(avg(slow))} for steadier ones.`);
-  const tags = Object.entries(TP.aff).filter(([,v])=>v.n>=2).sort((a,b)=>b[1].avg-a[1].avg||b[1].n-a[1].n);
-  if(tags.length) out.push(`Best-rated theme: <b>${esc(TAGS[tags[0][0]])}</b>, ${pt(tags[0][1].avg)} across ${tags[0][1].n} books.`);
-  const auth={}; readBooks().forEach(b=>auth[b.a]=(auth[b.a]||0)+1); const rep=Object.entries(auth).filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]).slice(0,3);
-  if(rep.length) out.push(`Most-read author${rep.length>1?"s":""}: ${rep.map(([a,n])=>`${esc(a)} (${n})`).join(", ")}.`);
-  return out;
-}
-
 /* ---------- "Because you loved…" rows ---------- */
 function tile(b, note){ const f = fit(b.id); return `<button class="tile" data-act="open" data-id="${b.id}" title="${esc(b.t)}">${coverEl(b).replace('class="cover"','class="cover tcv"')}<span class="tt">${esc(b.t)}</span><span class="ta">${esc(b.a)}</span><span class="tf">${(()=>{ const e = entry(b.id)||{}; return e.st==="read" ? (e.r?starTxt(e.r):"Read") : e.st==="reading" ? `${e.pct||0}% read` : e.st==="dnf" ? "Didn't finish" : `${e.st==="want"?(queueIdx(b.id)>=0?`Up next #${queueIdx(b.id)+1} · `:"On your list · "):""}${RATED.length?`${band(f)} · ${pt(f.pred)}`:""}`; })()}</span></button>`; }
 function becauseRows(exclude){
@@ -1349,7 +1331,7 @@ function renderTaste(){
   if(RATED.length<3){ $("#v-taste").innerHTML = `<div class="block"><div class="eyebrow">My taste</div><h2>Your patterns show up here</h2><p class="empty">Rate at least three books you've read. With ten or more, the charts get genuinely telling.</p><div class="actions"><button class="btn" data-act="addbook">Add a book you've read</button></div></div>`; return; }
   const ref = TP.raw;
   const tagRows = Object.entries(TP.aff).filter(([,v])=>v.n>=2).sort((a,b)=>b[1].avg-a[1].avg||b[1].n-a[1].n).map(([t,v])=>({label:TAGS[t]||t, v:v.avg, n:v.n, bold:PREFS.hooks.includes(t)}));
-  const months = []; const now = new Date(); for(let i=11;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1); months.push([d.toISOString().slice(0,7), d.toLocaleDateString("en-US",{month:"short",year:"2-digit"})]); }
+  const months = []; const now = new Date(); for(let i=11;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1); months.push([d.toISOString().slice(0,7), d.toLocaleDateString("en-US",{month:"short"})+" '"+String(d.getFullYear()).slice(2)]); }
   const read = readBooks();
   const perMonth = months.map(([k,l])=>({label:l, v:read.filter(b=>b.fin&&b.fin.startsWith(k)).length}));
   const dec = {}; read.forEach(b=>{ if(b.y){ const d=b.y<1900?"Before 1900":Math.floor(b.y/10)*10+"s"; dec[d]=(dec[d]||0)+1; } });
@@ -1386,7 +1368,7 @@ function renderTaste(){
     <div class="panel block"><h3>By length</h3>${dotPlot(groupAvg(RATED,b=>b.p?LEN_BUCKETS[lenIdx(b.p)][0]:null,LEN_BUCKETS.map(x=>x[0])),ref)}</div>
     <div class="panel block"><h3>By setting era</h3>${dotPlot(groupAvg(RATED,b=>b.era?ERAS[b.era]:null,Object.values(ERAS)),ref)}</div>
     ${RATED.filter(b=>b.fmt).length>=2?`<div class="panel block"><h3>By format</h3>${dotPlot(groupAvg(RATED,b=>b.fmt?FORMATS[b.fmt]:null,Object.values(FORMATS)),ref)}</div>`:""}
-    <div class="panel block"><h3>When they were published</h3>${hbars(Object.keys(dec).sort().map(d=>({label:d,v:dec[d]}))," books")}</div>
+    <div class="panel block"><h3>When they were published</h3>${hbars(Object.keys(dec).sort((a,b)=>(a.startsWith("Before")?"0":a).localeCompare(b.startsWith("Before")?"0":b)).map(d=>({label:d,v:dec[d]}))," books")}</div>
   </div>
   ${tagRows.length?`<div class="panel block"><h3>By theme</h3><p class="muted small">Themes in at least two of your rated books. Bold rows are the ones you said hook you.</p>${dotPlot(tagRows,ref)}</div>`:""}
   ${accuracyPanel()}
