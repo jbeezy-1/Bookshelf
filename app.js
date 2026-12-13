@@ -1671,7 +1671,7 @@ function renderProfile(){
       ${missing.length?`<p class="small">${missing.length} book${missing.length>1?"s on your shelf aren't":" on your shelf isn't"} in the Bookshelf catalog. Copy the list and send it to whoever runs this site so they can be added with full details.</p>
       <div class="actions"><button class="btn ghost" data-act="copymissing">Copy list</button></div>
       <textarea id="missing-list" readonly rows="4">${esc(missing.map(b=>`${b.t} — ${b.a}`).join("\n"))}</textarea>`:`<p class="muted small">Every book on your shelf is in the catalog.</p>`}
-      <p class="muted small">Running this site? <a href="editor.html">Open the catalog editor</a> to add books.</p>
+      ${(()=>{ try{ return localStorage.getItem("bookshelf-owner"); }catch(e){ return null; } })()?`<p class="muted small"><a href="editor.html">Open the catalog editor</a> to add books.</p>`:""}
     </div>
   </div>
   <div class="panel block"><h3>About Bookshelf</h3>
@@ -1684,8 +1684,21 @@ function renderProfile(){
 
 /* ---------- Search anywhere ---------- */
 const SR = {q:"", sel:0, items:[]};
-function openSearch(){ $("#search").hidden=false; document.body.style.overflow="hidden"; renderSearch(); setTimeout(()=>{ const i=$("#s-q"); if(i){ i.focus(); i.select(); } }, 30); }
-function closeSearch(){ $("#search").hidden=true; document.body.style.overflow=""; }
+// Dialogs keep keyboard focus inside while open and hand it back to whatever opened them when they close.
+let lastFocus = null;
+const remember = () => { lastFocus = document.activeElement; };
+const giveBack = () => { const f = lastFocus; lastFocus = null; if(f && f.isConnected && f.focus) f.focus(); };
+document.addEventListener("keydown", e=>{
+  if(e.key!=="Tab") return;
+  const box = ["#search","#sheet"].map(s=>$(s)).find(x=>x && !x.hidden); if(!box) return;
+  const els = [...box.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])')].filter(x=>x.offsetParent!==null);
+  if(!els.length) return; const first = els[0], last = els[els.length-1];
+  if(!box.contains(document.activeElement)){ e.preventDefault(); first.focus(); return; }
+  if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+});
+function openSearch(){ remember(); $("#search").hidden=false; document.body.style.overflow="hidden"; renderSearch(); setTimeout(()=>{ const i=$("#s-q"); if(i){ i.focus(); i.select(); } }, 30); }
+function closeSearch(){ $("#search").hidden=true; document.body.style.overflow=""; giveBack(); }
 function renderSearch(){
   $("#search-inner").innerHTML = `<div class="resultbar"><h2>Search</h2><button class="btn quiet" data-act="closesearch">Close</button></div>
     <input type="search" id="s-q" placeholder="Title, author, series or theme" value="${esc(SR.q)}" aria-label="Search books, authors and series" autocomplete="off"><div id="s-res" class="sres"></div>`;
@@ -1728,8 +1741,8 @@ function openMore(){
 
 /* ---------- Add-a-book sheet ---------- */
 const SH = {q:"", ol:null, olq:"", olBusy:false, olErr:""};
-function openSheet(q){ SH.q = q||""; SH.ol=null; SH.olErr=""; $("#sheet").hidden=false; document.body.style.overflow="hidden"; renderSheet(); setTimeout(()=>{ const i=$("#sh-q"); if(i) i.focus(); }, 30); }
-function closeSheet(){ $("#sheet").hidden=true; document.body.style.overflow=""; }
+function openSheet(q){ if($("#sheet").hidden) remember(); SH.q = q||""; SH.ol=null; SH.olErr=""; $("#sheet").hidden=false; document.body.style.overflow="hidden"; renderSheet(); setTimeout(()=>{ const i=$("#sh-q"); if(i) i.focus(); }, 30); }
+function closeSheet(){ $("#sheet").hidden=true; document.body.style.overflow=""; giveBack(); }
 function renderSheet(){
   $("#sheet-inner").innerHTML = `<div class="resultbar"><h2>Add a book</h2><button class="btn quiet" data-act="closesheet" aria-label="Close">Close</button></div>
     <input type="search" id="sh-q" placeholder="Title or author" value="${esc(SH.q)}" aria-label="Search for a book">

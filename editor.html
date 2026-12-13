@@ -97,6 +97,8 @@ ol{margin:0;padding-left:1.2rem}
 <script src="catalog-blurbs.js"></script>
 <script src="model.js"></script>
 <script>
+// Opening the editor once marks this browser as the site owner's, so Profile shows a link back here (friends never see it).
+try{ localStorage.setItem("bookshelf-owner","1"); }catch(e){}
 "use strict";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
