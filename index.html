@@ -180,7 +180,7 @@ section[data-view]{display:grid;gap:1.6rem}
 .rate100 input[type=range]{flex:1;min-width:8rem;accent-color:var(--accent);height:2rem}
 .rate100 input[type=range].unset{opacity:.45}
 .rate100 input[type=number]{width:4.6rem;font-size:1.15rem;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
-.score small{white-space:nowrap;font-size:.5rem;letter-spacing:.02em}
+.score small{white-space:nowrap;font-size:.7rem;letter-spacing:0}
 .score.fit.guess{color:var(--muted)}
 .score.fit.guess::after{background:var(--muted)}
 .qrow,.scrow{display:grid;grid-template-columns:auto 1fr auto;gap:.7rem;align-items:center;padding:.5rem 0;border-top:1px solid var(--rule)}
@@ -249,9 +249,14 @@ input[type="range"]{width:100%;accent-color:var(--accent)}
 .bk > summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:3.1rem 2.5rem 1fr auto;gap:.2rem .9rem;align-items:center;padding:.7rem .2rem}
 .bk > summary::-webkit-details-marker{display:none}
 .bk > summary:hover .bt{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-.score{width:3.1rem;min-height:2.6rem;display:grid;align-content:center;justify-items:start;text-align:left;line-height:1;font-variant-numeric:tabular-nums;position:relative;color:var(--accent);background:none!important}
+.score{width:4.1rem;min-height:2.6rem;display:grid;align-content:center;justify-items:start;text-align:left;line-height:1;font-variant-numeric:tabular-nums;position:relative;color:var(--accent);background:none!important}
 .score b{font-family:var(--body);font-weight:500;font-size:1.35rem;display:block;letter-spacing:-.03em}
-.score small{font-size:.52rem;font-weight:400;letter-spacing:0;text-transform:lowercase;color:var(--muted);margin-top:.2rem;display:block}
+.score small{font-size:.7rem;font-weight:400;letter-spacing:0;text-transform:lowercase;color:var(--muted);margin-top:.2rem;display:block}
+/* your own score reads as a filled stamp; a prediction is an outline number with a meter under it */
+.score.mine{border:1px solid var(--accent);padding:.25rem .35rem;width:auto;min-width:3.4rem;justify-items:center;text-align:center}
+.score.mine b{color:var(--hi)}
+.score.mine.r5,.score.mine.r4{background:var(--accent)!important;color:var(--accent-ink)}
+.score.mine.r5 b,.score.mine.r4 b,.score.mine.r5 small,.score.mine.r4 small{color:var(--accent-ink)}
 .score.fit{position:relative}
 .score.fit::before{content:"";position:absolute;left:0;right:.4rem;bottom:0;height:3px;background:repeating-linear-gradient(90deg,var(--rule) 0 2px,transparent 2px 3px)}
 .score.fit::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:calc((100% - .4rem)*var(--v)/100);background:var(--accent)}

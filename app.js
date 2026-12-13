@@ -387,13 +387,20 @@ function pills(b){
   if(isSparse(b)) out.push(`<span class="pill sparse">Needs details</span>`);
   return out.join("");
 }
+// Predictions sit close together, so lead with a plain word: where the guess would land among the books you've scored
+// (or, with fewer than 8 scores, how high the guess is). The number stays as the detail.
+function band(f){
+  const p = percentile(f.pred), v = pt(f.pred);
+  const w = p!==null ? (p<=20 ? "great fit" : p<=45 ? "good bet" : p<=70 ? "maybe" : "unlikely") : (v>=85 ? "great fit" : v>=75 ? "good bet" : v>=65 ? "maybe" : "unlikely");
+  return w + (f.conf==="low" && RATED.length>=5 ? "?" : "");
+}
 function scoreBadge(b){
   const e = entry(b.id);
-  if(e && e.st==="read") return `<span class="score ${rCls(e.r)}" title="Your score out of 100"><span><b>${e.r ? pt(e.r) : "–"}</b><small>${e.r?"your score":"unrated"}</small></span></span>`;
+  if(e && e.st==="read") return `<span class="score mine ${rCls(e.r)}" title="Your score out of 100"><span><b>${e.r ? pt(e.r) : "–"}</b><small>${e.r?"yours":"unrated"}</small></span></span>`;
   if(e && e.st==="dnf") return `<span class="score fit dnf" style="--v:${e.pct||0}" title="Where you stopped"><span><b>${e.pct||0}%</b><small>stopped</small></span></span>`;
   if(e && e.st==="reading") return `<span class="score fit" style="--v:${e.pct||0}" title="Progress"><span><b>${e.pct||0}%</b><small>read</small></span></span>`;
   const f = fit(b.id);
-  return `<span class="score fit${f.conf==="low"&&RATED.length>=5?" guess":""}" style="--v:${f.fit}" title="Predicted score for you, out of 100${f.conf==="low"?" (best guess)":""}"><span><b>${RATED.length?pt(f.pred):"–"}</b><small>${RATED.length?(f.conf==="low"&&RATED.length>=5?"guess":"for you"):"predicted"}</small></span></span>`;
+  return `<span class="score fit${f.conf==="low"&&RATED.length>=5?" guess":""}" style="--v:${f.fit}" title="Predicted score for you, out of 100${f.conf==="low"?" (best guess)":""}"><span><b>${RATED.length?pt(f.pred):"–"}</b><small>${RATED.length?band(f):"predicted"}</small></span></span>`;
 }
 // Scores out of 100: drag the slider or type a number. Nothing is saved until you let go or leave the box.
 function ratingSelect(id, r, attr="data-rate", label="Your score"){
@@ -470,7 +477,7 @@ let scanT; new MutationObserver(()=>{ clearTimeout(scanT); scanT = setTimeout(sc
 
 function bookCard(b, opt={}){
   const key = (opt.ctx||"x")+":"+b.id, s = status(b.id);
-  const meta = [esc(b.a), b.p?`${fmt(b.p)} pages`:"", b.lane?esc(b.lane):"", (!s||s==="want")&&RATED.length?`predicted ${pt(fit(b.id).pred)}${fit(b.id).conf==="low"?" (best guess)":""}`:"", opt.note?`<b>${esc(opt.note)}</b>`:""].filter(Boolean).join(" · ");
+  const meta = [esc(b.a), b.p?`${fmt(b.p)} pages`:"", b.lane?esc(b.lane):"", opt.note?`<b>${esc(opt.note)}</b>`:""].filter(Boolean).join(" · ");
   let body = (b.desc||b.hook) ? `<p class="desc">${esc(b.desc||b.hook)}</p>` : `<p class="muted">From ${b.src==="goodreads"?"your Goodreads import":"Open Library"}. Not in the Bookshelf catalog yet.</p>`;
   body += trackBox(b);
   if(!s || s==="want" || s==="passed"){
@@ -662,7 +669,7 @@ function insights(){
 }
 
 /* ---------- "Because you loved…" rows ---------- */
-function tile(b, note){ const f = fit(b.id); return `<button class="tile" data-act="open" data-id="${b.id}" title="${esc(b.t)}">${coverEl(b).replace('class="cover"','class="cover tcv"')}<span class="tt">${esc(b.t)}</span><span class="ta">${esc(b.a)}</span><span class="tf">${(()=>{ const e = entry(b.id)||{}; return e.st==="read" ? (e.r?starTxt(e.r):"Read") : e.st==="reading" ? `${e.pct||0}% read` : e.st==="dnf" ? "Didn't finish" : `${e.st==="want"?(queueIdx(b.id)>=0?`Up next #${queueIdx(b.id)+1} · `:"On your list · "):""}${RATED.length?`predicted ${pt(f.pred)}`:""}`; })()}</span></button>`; }
+function tile(b, note){ const f = fit(b.id); return `<button class="tile" data-act="open" data-id="${b.id}" title="${esc(b.t)}">${coverEl(b).replace('class="cover"','class="cover tcv"')}<span class="tt">${esc(b.t)}</span><span class="ta">${esc(b.a)}</span><span class="tf">${(()=>{ const e = entry(b.id)||{}; return e.st==="read" ? (e.r?starTxt(e.r):"Read") : e.st==="reading" ? `${e.pct||0}% read` : e.st==="dnf" ? "Didn't finish" : `${e.st==="want"?(queueIdx(b.id)>=0?`Up next #${queueIdx(b.id)+1} · `:"On your list · "):""}${RATED.length?`${band(f)} · ${pt(f.pred)}`:""}`; })()}</span></button>`; }
 function becauseRows(exclude){
   if(RATED.length<3) return [];
   const used = new Set(exclude), rows = [];
