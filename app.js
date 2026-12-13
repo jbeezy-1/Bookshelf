@@ -1323,7 +1323,6 @@ function scatter(){
 function renderTaste(){
   if(RATED.length<3){ $("#v-taste").innerHTML = `<div class="block"><div class="eyebrow">My taste</div><h2>Your patterns show up here</h2><p class="empty">Rate at least three books you've read. With ten or more, the charts get genuinely telling.</p><div class="actions"><button class="btn" data-act="addbook">Add a book you've read</button></div></div>`; return; }
   const ref = TP.raw;
-  const dist = [[90,101,"90–100"],[80,90,"80–89"],[70,80,"70–79"],[60,70,"60–69"],[0,60,"Under 60"]].map(([lo,hi,label])=>({label, v:RATED.filter(b=>pt(b.r)>=lo && pt(b.r)<hi).length}));
   const tagRows = Object.entries(TP.aff).filter(([,v])=>v.n>=2).sort((a,b)=>b[1].avg-a[1].avg||b[1].n-a[1].n).map(([t,v])=>({label:TAGS[t]||t, v:v.avg, n:v.n, bold:PREFS.hooks.includes(t)}));
   const months = []; const now = new Date(); for(let i=11;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1); months.push([d.toISOString().slice(0,7), d.toLocaleDateString("en-US",{month:"short",year:"2-digit"})]); }
   const read = readBooks();
@@ -1332,9 +1331,27 @@ function renderTaste(){
   $("#v-taste").innerHTML = `
   <p><a class="btn ghost" href="#year">Your ${new Date().getFullYear()} in books</a></p>
   <div class="block"><div class="eyebrow">My taste</div><h2>What ${RATED.length} ratings say</h2>
-    <p class="lede">Each chart compares groups of books you've rated. The dashed line is your average of ${pt(ref)}. The number of books sits beside every average, since small groups swing easily.</p></div>
+    <p class="lede">Patterns in your reading, then charts that compare groups of books you've rated. In those, the dashed line is your average of ${pt(ref)}. The number of books sits beside every average, since small groups swing easily.</p></div>
+  ${stFindingsPanel()}
+  ${stRecordsPanel()}
+  <div class="panel block"><h3>Your scores over time</h3><div id="st-time"></div></div>
+  <div class="panel block"><h3>This year vs. last year</h3><div id="st-race"></div></div>
   <div class="grid2">
-    <div class="panel block"><h3>How you rate</h3>${hbars(dist," books")}</div>
+    ${stBetsPanel()}
+    ${stLiftPanel()}
+    ${stShiftPanel()}
+    ${stTonePanel()}
+    ${stRhythmPanel()}
+    ${stSpeedPanel()}
+    ${stPilePanel()}
+    ${stQuitPanel()}
+    ${stAuthorsPanel()}
+    ${stSeriesPanel()}
+    ${stHistPanel()}
+    ${stAgePanel()}
+    ${stPlacesPanel()}
+    ${stAwardsPanel()}
+    ${stFriendsPanel()}
     <div class="panel block"><h3>Length vs. rating</h3><div id="t-scatter"></div></div>
     <div class="panel block"><h3>Books finished, last 12 months</h3>${hbars(perMonth,"")}</div>
     <div class="panel block"><h3>By genre</h3>${dotPlot(groupAvg(RATED,b=>b.lane,LANES),ref)}</div>
@@ -1354,7 +1371,7 @@ function renderTaste(){
   <div class="panel block"><h3>How fit scores work</h3>
     <p>For each book, Bookshelf finds the books you've rated that are most like it (genre, themes, narration, pace, dialogue, length and era), averages your ratings of those with the closest counting most, and blends in how you rate each theme. Themes count by how rare they are: sharing "Heist or con" says more than sharing "Dark". Authors you've rated twice or more pull their other books toward how you rated them. Award winners get a small lift, mostly while you've rated only a few books. Books with the things you said hook you get a boost, and genres you didn't pick get a small penalty. Your favorites count extra. Once you've rated 15 books, the weights adjust to whatever best predicts your own ratings. Books you didn't finish or passed on count a little against books very like them (but never for having lots of dialogue).</p>
     <p style="margin-top:.6rem">The number on each book is the score you'd likely give it, out of 100. Boosts and penalties are scaled to how spread out your own scores are. Traits you consistently score low (a theme, a length or a pace, never dialogue) count against similar books, and so do books you didn't finish or passed on. Books left on your list for six months, or skipped twice in Up Next, stop counting in a book's favor. From 8 scores on, Bookshelf checks itself against your real scores, corrects any steady lean, and learns how much more your recent scores should count than old ones.</p></div>`;
-  scatter();
+  scatter(); stTimelineDraw(); stRaceDraw(); stFriendsDraw();
 }
 
 function accuracyPanel(){

@@ -368,6 +368,47 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 .moodread{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.7rem 0 .3rem}
 .moodread .chip{border-color:var(--accent);color:var(--accent)}
 .moodread .chip:hover{border-color:var(--ink);color:var(--ink)}
+
+/* stats charts */
+.stlist{margin:.4rem 0 0;padding:0;list-style:none;counter-reset:st;display:grid;gap:.75rem}
+.stlist li{counter-increment:st;position:relative;padding-left:2.2rem;line-height:1.55}
+.stlist li::before{content:counter(st,decimal-leading-zero);position:absolute;left:0;color:var(--accent);font-variant-numeric:tabular-nums}
+.stlist b{color:var(--hi);font-weight:500}
+.stdot{fill:color-mix(in srgb,var(--accent) 45%,transparent);stroke:var(--paper);stroke-width:1}
+.stdot:hover,.stdot:focus{fill:var(--accent);outline:none}
+.sthi{fill:var(--hi)}
+.legend i.stsw-line{height:3px;vertical-align:3px;background:var(--accent)}
+.legend i.stsw-dot{border-radius:50%;background:color-mix(in srgb,var(--accent) 45%,transparent)}
+.legend i.stsw-dot.sq{border-radius:0;background:var(--accent)}
+.legend i.stsw-ref{height:0;border-top:1px dashed var(--muted);vertical-align:3px}
+.legend i.stsw-ring{background:transparent;box-shadow:inset 0 0 0 2px var(--muted)}
+.chart+.legend,svg+.legend{margin-top:.6rem}
+.dottrack .string{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;box-shadow:inset 0 0 0 2px var(--muted);background:var(--paper)}
+.dottrack .stbar{position:absolute;top:50%;height:4px;margin-top:-2px;background:var(--r3)}
+.sttone{display:flex;gap:2px;height:22px;margin:.6rem 0 .5rem}
+.sttone i{display:block;min-width:4px}
+.stcols{display:grid;gap:3px;height:120px;align-items:end;margin-top:.4rem}
+.stcol{display:grid;grid-template-rows:1rem 1fr 1.1rem;height:100%;min-width:0;text-align:center;font-size:.68rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.stcol i{align-self:end;display:block;background:var(--r3);min-height:0}
+.stcol i.stpk{background:var(--accent)}
+.stcol .stv{color:var(--hi)}
+.stcol .stl{padding-top:.2rem;white-space:nowrap;overflow:visible}
+.stkpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.stheat{display:grid;gap:3px;align-items:center;font-size:.8rem;margin-top:.5rem}
+.stheat .sthd{text-align:center;color:var(--muted);font-size:.72rem}
+.stheat .stlab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:.4rem}
+.stcell{display:block;text-align:center;padding:.35rem 0;font-variant-numeric:tabular-nums;font-size:.75rem}
+.strec{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem 1.2rem;margin-top:.6rem}
+@media (min-width:700px){.strec{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.strec .kpi span{display:block}
+.stkpis .kpi .sts,.strec .kpi a,.strec .kpi .sts{display:block;margin-top:.15rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:none;color:var(--ink)}
+.stbets{list-style:none;margin:.6rem 0 0;padding:0;display:grid;gap:.6rem}
+.stbets li{display:grid;grid-template-columns:auto 1fr;gap:.8rem;align-items:center}
+.stnext{margin:-.2rem 0 .4rem;line-height:1.45}
+#st-friends .chart{margin-top:.6rem}
+.stnext b{font-weight:500;color:var(--ink)}
+.stfind{border-color:var(--accent)}
+@media (max-width:520px){.dotrow,.axis{grid-template-columns:minmax(5.5rem,8rem) 1fr 4.2rem;gap:.5rem}.hbar{grid-template-columns:minmax(5rem,8rem) 1fr 4.4rem;gap:.5rem}.axis div span:nth-child(even){visibility:hidden}}
 </style>
 </head>
 <body>
@@ -423,6 +464,7 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 <script src="catalog-blurbs.js"></script>
 <script src="catalog-fields.js"></script>
 <script src="model.js"></script>
+<script src="stats.js"></script>
 <script src="app.js"></script>
 <script>
 if("serviceWorker" in navigator && location.protocol==="https:"){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
