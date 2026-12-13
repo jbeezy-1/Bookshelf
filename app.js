@@ -1333,7 +1333,17 @@ function renderTaste(){
   <p><a class="btn ghost" href="#year">Your ${new Date().getFullYear()} in books</a></p>
   <div class="block"><div class="eyebrow">My taste</div><h2>What ${RATED.length} ratings say</h2>
     <p class="lede">Each chart compares groups of books you've rated. The dashed line is your average of ${pt(ref)}. The number of books sits beside every average, since small groups swing easily.</p></div>
+  ${stFindingsPanel()}
+  <div class="panel block"><h3>Your scores over time</h3><div id="st-time"></div></div>
+  <div class="panel block"><h3>This year vs. last year</h3><div id="st-race"></div></div>
   <div class="grid2">
+    ${stLiftPanel()}
+    ${stTonePanel()}
+    ${stRhythmPanel()}
+    ${stSpeedPanel()}
+    ${stPilePanel()}
+    ${stAuthorsPanel()}
+    ${stHistPanel()}
     <div class="panel block"><h3>How you rate</h3>${hbars(dist," books")}</div>
     <div class="panel block"><h3>Length vs. rating</h3><div id="t-scatter"></div></div>
     <div class="panel block"><h3>Books finished, last 12 months</h3>${hbars(perMonth,"")}</div>
@@ -1354,8 +1364,10 @@ function renderTaste(){
   <div class="panel block"><h3>How fit scores work</h3>
     <p>For each book, Bookshelf finds the books you've rated that are most like it (genre, themes, narration, pace, dialogue, length and era), averages your ratings of those with the closest counting most, and blends in how you rate each theme. Themes count by how rare they are: sharing "Heist or con" says more than sharing "Dark". Authors you've rated twice or more pull their other books toward how you rated them. Award winners get a small lift, mostly while you've rated only a few books. Books with the things you said hook you get a boost, and genres you didn't pick get a small penalty. Your favorites count extra. Once you've rated 15 books, the weights adjust to whatever best predicts your own ratings. Books you didn't finish or passed on count a little against books very like them (but never for having lots of dialogue).</p>
     <p style="margin-top:.6rem">The number on each book is the score you'd likely give it, out of 100. Boosts and penalties are scaled to how spread out your own scores are. Traits you consistently score low (a theme, a length or a pace, never dialogue) count against similar books, and so do books you didn't finish or passed on. Books left on your list for six months, or skipped twice in Up Next, stop counting in a book's favor. From 8 scores on, Bookshelf checks itself against your real scores, corrects any steady lean, and learns how much more your recent scores should count than old ones.</p></div>`;
-  scatter();
+  scatter(); stTimelineDraw(); stRaceDraw(); stLabel();
 }
+function stLabel(){ if(!window.ST_PROPOSE) return; const L = {"What stands out":"A","Your scores over time":"B","This year vs. last year":"C","You vs. the catalog":"D","Cozy to bleak":"E","When you finish books":"F","How long books take you":"G","Your to-read pile":"H","Authors you come back to":"I","How you score":"J"};
+  $$("#v-taste h3").forEach(h=>{ const k = L[h.textContent]; if(k) h.insertAdjacentHTML("beforebegin", `<span class="stprop">NEW · ${k}</span>`); }); }
 
 function accuracyPanel(){
   if(RATED.length<8) return `<div class="panel block"><h3>How accurate are your predictions?</h3><p class="muted small">After 8 scores, Bookshelf tests itself against your real scores and shows how close it gets. ${8-RATED.length} to go.</p></div>`;

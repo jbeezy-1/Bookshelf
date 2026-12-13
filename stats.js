@@ -1,0 +1,223 @@
+/* Bookshelf — extra charts and findings for the My taste page. Reads only this browser's data.
+   Loaded after app.js; every function here is pure apart from drawing into hosts it's given. */
+"use strict";
+const ST_TONE = {cozy:"Cozy", warm:"Warm", bittersweet:"Bittersweet", tense:"Tense", bleak:"Bleak"};
+const ST_TONE_MIX = {cozy:22, warm:40, bittersweet:58, tense:78, bleak:100};
+const famPl = f => famName(f)+(/s$|nonfiction|fiction|horror|noir|romance|opera|sf$|suspense|history|memoir|western/i.test(famName(f))?"":"s");
+const famName = f => { if(!f) return ""; const w = f.split("-").map(x=>x==="ya"?"YA":x==="sf"?"SF":x==="nf"?"nonfiction":x==="psych"?"psychological":x);
+  const s = w.join(" ").replace(/\|/g," · "); return s.charAt(0).toUpperCase()+s.slice(1); };
+const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a))/864e5);
+const median = a => { if(!a.length) return null; const s = [...a].sort((x,y)=>x-y), m = s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; };
+const pct = (n, d) => d ? Math.round(n/d*100) : 0;
+const plural = (n, w, ws) => `${fmt(n)} ${n===1?w:(ws||w+"s")}`;
+const stHost = (id) => { const h = document.getElementById(id); return h ? {h, W: Math.max(280, h.clientWidth||600)} : null; };
+
+/* ---------- Findings: the strongest patterns, in plain sentences ---------- */
+function stFindings(){
+  const R = RATED, ref = TP.raw, n0 = R.length; if(n0<6) return [];
+  const sd = Math.sqrt(R.reduce((a,b)=>a+(b.r-ref)**2,0)/n0) || 0.5;
+  const dims = [
+    [b=>b.lane, l=>(l==="Young adult"?"young adult":l.toLowerCase())+(l==="Nonfiction"?"":" books"), 0],
+    [b=>subFamily(b), f=>famPl(f).toLowerCase(), 0],
+    [b=>b.tone, t=>t+" books"],
+    [b=>b.pace?PACE[b.pace]:null, k=>k==="Slow burn"?"slow burns":k.toLowerCase()+"-paced books"],
+    [b=>b.p?(b.p>=550?"long":b.p<300?"short":null):null, k=>k==="long"?"books over 550 pages":"books under 300 pages"],
+    [b=>b.aw?"aw":null, ()=>"award winners"],
+    [b=>parseSeries(b.series)?"ser":"solo", k=>k==="ser"?"books in a series":"standalones"],
+    [b=>b.fmt==="audio"?"audio":null, ()=>"audiobooks"],
+    [b=>b.aud==="ya"?"ya":null, ()=>"young adult books"],
+    [b=>b.era?ERAS[b.era]:null, k=>`books set ${k==="Future"?"in the future":k==="Invented world"?"in invented worlds":k==="2000–today"?"in the present day":k==="Before 1900"?"before 1900":"in "+k}`],
+  ];
+  const out = [], seen = new Set();
+  dims.forEach(([key, say, grp], i)=>{ const di = grp ?? i;
+    const g = {}; R.forEach(b=>{ const k = key(b); if(k!=null) (g[k] ||= []).push(b.r); });
+    Object.entries(g).forEach(([k, rs])=>{
+      if(rs.length<3 || rs.length>n0-3) return;
+      const avg = rs.reduce((a,c)=>a+c,0)/rs.length, d = (avg-ref)*20, z = (avg-ref)/(sd/Math.sqrt(rs.length));
+      const label = say(k); if(Math.abs(d)<5 || Math.abs(z)<1.6 || seen.has(label)) return; seen.add(label);
+      out.push({s:Math.abs(z), di, html:`You score <b>${esc(label)}</b> ${Math.round(Math.abs(d))} points ${d>0?"above":"below"} your average <span class="muted">(${pt(avg)} across ${rs.length})</span>.`});
+    });
+  });
+  out.sort((a,b)=>b.s-a.s);
+  const used = new Set(), gaps = out.filter(f=>!used.has(f.di) && used.add(f.di)).slice(0,4), more = [];
+  // authors
+  const au = {}; R.forEach(b=>(au[b.a] ||= []).push(b.r));
+  const best = Object.entries(au).filter(([,r])=>r.length>=3).map(([a,r])=>[a, r.reduce((x,y)=>x+y,0)/r.length, r.length]).sort((a,b)=>b[1]-a[1])[0];
+  if(best && (best[1]-ref)*20>=4) more.push({html:`<b>${esc(best[0])}</b> is your most reliable author: ${pt(best[1])} on average across ${best[2]} books.`});
+  // drift over time
+  const dated = R.filter(b=>b.fin).map(b=>({t:new Date(b.fin)/(365.25*864e5), r:b.r}));
+  if(dated.length>=15){ const mt = dated.reduce((a,x)=>a+x.t,0)/dated.length, mr = dated.reduce((a,x)=>a+x.r,0)/dated.length;
+    const sxx = dated.reduce((a,x)=>a+(x.t-mt)**2,0), span = Math.max(...dated.map(x=>x.t))-Math.min(...dated.map(x=>x.t));
+    const slope = sxx ? dated.reduce((a,x)=>a+(x.t-mt)*(x.r-mr),0)/sxx*20 : 0;
+    if(span>=1 && Math.abs(slope)>=2.5) more.push({html:`Your scores have drifted <b>${slope<0?"down":"up"} about ${Math.round(Math.abs(slope))} points a year</b>. ${slope<0?"You're getting harder to please, or picking riskier books.":"Either you're choosing better, or going easier on them."}`}); }
+  // speed by genre
+  const sp = stSpeed(); if(sp.lanes.length>=2){ const f = sp.lanes[sp.lanes.length-1], s = sp.lanes[0];
+    if(s.v/f.v>=1.5) more.push({html:`A typical <b>${esc(f.label.toLowerCase())}</b> takes you ${plural(Math.round(f.v),"day")}; a typical <b>${esc(s.label.toLowerCase())}</b> book takes ${plural(Math.round(s.v),"day")}.`}); }
+  // seasons
+  const rh = stRhythm(); if(rh.years>=1 && rh.winter && rh.summer){ const r = rh.winter/rh.summer;
+    if(r>=1.25 || r<=0.8) more.push({html:`You finish <b>${Math.round(Math.abs(r-1)*100)}% more books in ${r>1?"winter":"summer"}</b> (${r>1?"Nov–Feb":"May–Aug"}) than in ${r>1?"summer":"winter"}.`}); }
+  // catalog lift
+  const lift = stLift().find(x=>x.you>=4 && x.lift>=3);
+  if(lift) more.push({html:`<b>${esc(famPl(lift.fam))}</b> make up ${lift.ys}% of what you read but only ${lift.cs<1?"under 1":Math.round(lift.cs)}% of the catalog: ${Math.round(lift.lift)}× their share.`});
+  // to-read pile
+  const pl = stPile(); if(pl.n>=5 && pl.perMonth>0) more.push({html:`At your pace of ${fmt1(pl.perMonth)} books a month, your to-read list of ${pl.n} would take <b>${pl.months>=24?fmt1(pl.months/12)+" years":Math.round(pl.months)+" months"}</b> to clear${pl.old?`. ${pl.old} ${pl.old===1?"has":"have"} waited over a year`:""}.`});
+  const pickN = Math.max(3, 7-gaps.length);
+  return gaps.concat(more.slice(0,pickN)).slice(0,7);
+}
+function stFindingsPanel(){
+  const F = stFindings(); if(!F.length) return "";
+  return `<div class="panel block stfind"><h3>What stands out</h3><p class="muted small">The strongest patterns in your reading. Small groups only show up when the gap is too big to be chance.</p>
+    <ol class="stlist">${F.map(f=>`<li>${f.html}</li>`).join("")}</ol></div>`;
+}
+
+/* ---------- Scores over time ---------- */
+function stTimelineDraw(){
+  const H0 = stHost("st-time"); if(!H0) return; const {h, W} = H0;
+  const pts = RATED.filter(b=>b.fin).sort((a,b)=>a.fin.localeCompare(b.fin));
+  if(pts.length<5){ h.innerHTML = `<p class="muted small">Add finish dates to at least five scored books to see this.</p>`; return; }
+  const H = 220, m = {l:34,r:12,t:12,b:26}, t0 = +new Date(pts[0].fin), t1 = Math.max(+new Date(), t0+864e5*30);
+  const lo = Math.max(0, Math.floor(Math.min(...pts.map(b=>pt(b.r)))/10)*10);
+  const x = t => m.l + (t-t0)/(t1-t0)*(W-m.l-m.r), y = v => m.t + (100-v)/(100-lo)*(H-m.t-m.b);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Your scores over time, with a running average">`;
+  for(let v=lo; v<=100; v+=lo<=40?20:10) s += `<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)" stroke-width="1"/><text x="${m.l-6}" y="${y(v)+4}" text-anchor="end" font-size="11">${v}</text>`;
+  const y0 = new Date(t0).getFullYear(), y1 = new Date(t1).getFullYear(), step = y1-y0>6?2:1;
+  for(let yr=y0; yr<=y1; yr+=step){ const t = +new Date(yr,0,1); const xx = x(Math.max(t,t0)); if(t>=t0-864e5*40) s += `<text x="${xx}" y="${H-6}" text-anchor="${t<t0?"start":"middle"}" font-size="11">${yr}</text>`; }
+  s += `<line x1="${m.l}" x2="${W-m.r}" y1="${y(pt(TP.raw))}" y2="${y(pt(TP.raw))}" stroke="var(--muted)" stroke-dasharray="4 4"/>`;
+  pts.forEach(b=>{ s += `<circle cx="${x(+new Date(b.fin)).toFixed(1)}" cy="${y(pt(b.r)).toFixed(1)}" r="4" class="stdot" data-tip="${esc(b.t)} · ${starTxt(b.r)} · ${dateTxt(b.fin)}" tabindex="0"/>`; });
+  const k = Math.min(10, Math.max(3, Math.round(pts.length/6))), line = [];
+  for(let i=k-1;i<pts.length;i++){ const w = pts.slice(i-k+1,i+1); line.push([x(+new Date(pts[i].fin)), y(pt(w.reduce((a,b)=>a+b.r,0)/k))]); }
+  s += `<path d="M${line.map(p=>p.map(v=>v.toFixed(1)).join(",")).join("L")}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>`;
+  h.innerHTML = s + `</svg><div class="legend"><span><i class="stsw-line"></i>Average of your last ${k}</span><span><i class="stsw-dot"></i>Each book</span><span><i class="stsw-ref"></i>All-time average ${pt(TP.raw)}</span></div>`;
+}
+
+/* ---------- This year vs last year ---------- */
+function stRaceDraw(){
+  const H0 = stHost("st-race"); if(!H0) return; const {h, W} = H0;
+  const Y = new Date().getFullYear(), read = readBooks().filter(b=>b.fin), g = goalFor(Y);
+  const doy = d => Math.floor((new Date(d) - new Date(+d.slice(0,4),0,1))/864e5);
+  const series = [Y, Y-1].map(yr=>{ const ds = read.filter(b=>b.fin.startsWith(yr)).map(b=>doy(b.fin)).sort((a,b)=>a-b); return {yr, ds}; });
+  if(!series[0].ds.length && !series[1].ds.length){ h.innerHTML = `<p class="muted small">Finish a book with a date to start the race.</p>`; return; }
+  const todayD = doy(today()), maxN = Math.max(series[1].ds.length, series[0].ds.length, g||0, 4);
+  const H = 220, m = {l:30,r:70,t:12,b:26}, x = d => m.l + d/365*(W-m.l-m.r), y = n => m.t + (1-n/maxN)*(H-m.t-m.b);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Books finished so far this year compared with last year">`;
+  const stepN = maxN>40?10:maxN>16?5:2;
+  for(let v=0; v<=maxN; v+=stepN) s += `<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${m.l-6}" y="${y(v)+4}" text-anchor="end" font-size="11">${v}</text>`;
+  ["Jan","Apr","Jul","Oct"].forEach((mn,i)=>{ s += `<text x="${x([0,90,181,273][i])}" y="${H-6}" font-size="11">${mn}</text>`; });
+  if(g) s += `<line x1="${x(0)}" y1="${y(0)}" x2="${x(365)}" y2="${y(g)}" stroke="var(--muted)" stroke-dasharray="2 4"/><text x="${x(365)+6}" y="${y(g)+4}" font-size="11">goal ${g}</text>`;
+  const path = (ds, upto) => { let d = `M${x(0)},${y(0)}`, n = 0; ds.forEach(v=>{ if(v>upto) return; d += `H${x(v).toFixed(1)}V${y(++n).toFixed(1)}`; }); return d + `H${x(upto).toFixed(1)}`; };
+  const last = series[1], cur = series[0];
+  s += `<path d="${path(last.ds, 365)}" fill="none" stroke="var(--muted)" stroke-width="2"/>`;
+  s += `<path d="${path(cur.ds, todayD)}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>`;
+  const curN = cur.ds.length, lastAt = last.ds.filter(d=>d<=todayD).length;
+  let ly = y(last.ds.length), cy = y(curN);
+  if(Math.abs(ly-cy)<14){ const mid = (ly+cy)/2, up = cy<=ly; cy = mid + (up?-7:7); ly = mid + (up?7:-7); }
+  if(last.ds.length) s += `<text x="${x(365)+6}" y="${ly+4}" font-size="11">${Y-1} · ${last.ds.length}</text>`;
+  s += `<circle cx="${x(todayD)}" cy="${y(curN)}" r="4" fill="var(--accent)" stroke="var(--paper)" stroke-width="2"/><text x="${x(365)+6}" y="${cy+4}" font-size="11" class="sthi">${Y} · ${curN}</text>`;
+  const d = curN - lastAt;
+  h.innerHTML = s + `</svg><p class="small">${last.ds.length?(d>0?`<b>${d} ahead</b> of where you were on this date last year (${lastAt}).`:d<0?`<b>${-d} behind</b> where you were on this date last year (${lastAt}).`:`Exactly level with this date last year.`):""}${g?` ${curN>=g?"Goal reached.":`On pace for about ${Math.round(curN/Math.max(1,todayD)*365)} of ${g}.`}`:""}</p>`;
+}
+
+/* ---------- You vs. the catalog ---------- */
+function stLift(){
+  const read = readBooks(), n = read.length; if(n<8) return [];
+  const cat = {}; CAT.forEach(b=>{ const f = subFamily(b); if(f) cat[f]=(cat[f]||0)+1; });
+  const you = {}; read.forEach(b=>{ const f = subFamily(b); if(f && cat[f]) you[f]=(you[f]||0)+1; });
+  return Object.entries(you).map(([fam,c])=>({fam, you:c, ys:Math.round(c/n*100), cs:cat[fam]/CAT.length*100, lift:(c/n)/(cat[fam]/CAT.length)})).sort((a,b)=>b.you-a.you || b.lift-a.lift);
+}
+function stLiftPanel(){
+  const L = stLift().slice(0,8); if(L.length<3) return "";
+  const max = Math.max(...L.map(r=>Math.max(r.ys, r.cs)))*1.1, x = v => (v/max*100).toFixed(1);
+  return `<div class="panel block"><h3>You vs. the catalog</h3><p class="muted small">Your most-read kinds of book, as a share of what you've read, against their share of all ${fmt(CAT.length)} books in the catalog.</p>
+    <div class="chart">${L.map(r=>`<div class="dotrow" data-tip="${esc(famName(r.fam))}: ${r.you} books, ${r.ys}% of yours, ${fmt1(r.cs)}% of the catalog"><span class="lab">${esc(famName(r.fam))}</span><span class="dottrack"><span class="stbar" style="left:${x(Math.min(r.ys,r.cs))}%;width:${(Math.abs(r.ys-r.cs)/max*100).toFixed(1)}%"></span><span class="string" style="left:${x(r.cs)}%"></span><span class="dot" style="left:${x(r.ys)}%"></span></span><span class="val">${r.lift>=1.5?Math.round(r.lift*10)/10+"×":r.ys+"%"}</span></div>`).join("")}</div>
+    <div class="legend"><span><i class="stsw-dot sq"></i>Your share</span><span><i class="stsw-ring"></i>Catalog share</span><span>× = how many times the catalog's share</span></div></div>`;
+}
+
+/* ---------- Tone ---------- */
+function stTonePanel(){
+  const read = readBooks().filter(b=>b.tone); if(read.length<5) return "";
+  const c = {}; read.forEach(b=>c[b.tone]=(c[b.tone]||0)+1);
+  const T = TONES.filter(t=>c[t]);
+  const bar = `<div class="sttone" role="img" aria-label="Tone of the books you've read">${T.map(t=>`<i style="flex:${c[t]} 1 0;background:color-mix(in srgb,var(--accent) ${ST_TONE_MIX[t]}%,var(--paper))" data-tip="${ST_TONE[t]}: ${c[t]} books, ${pct(c[t],read.length)}%"></i>`).join("")}</div>
+    <div class="legend">${T.map(t=>`<span><i style="background:color-mix(in srgb,var(--accent) ${ST_TONE_MIX[t]}%,var(--paper))"></i>${ST_TONE[t]} ${pct(c[t],read.length)}%</span>`).join("")}</div>`;
+  const rows = groupAvg(RATED, b=>b.tone?ST_TONE[b.tone]:null, TONES.map(t=>ST_TONE[t]));
+  return `<div class="panel block"><h3>Cozy to bleak</h3><p class="muted small">The mood of what you read, from cozy to bleak, and how you score each.</p>${bar}${rows.length>=2?`<div style="margin-top:1rem">${dotPlot(rows, TP.raw)}</div>`:""}</div>`;
+}
+
+/* ---------- Rhythm: weekday and month ---------- */
+function stRhythm(){
+  const fins = readBooks().filter(b=>b.fin), wd = Array(7).fill(0), mo = Array(12).fill(0);
+  fins.forEach(b=>{ const d = new Date(b.fin+"T12:00:00"); wd[(d.getDay()+6)%7]++; mo[d.getMonth()]++; });
+  const yrs = new Set(fins.map(b=>b.fin.slice(0,4))).size;
+  return {wd, mo, n:fins.length, years:yrs, winter:mo[10]+mo[11]+mo[0]+mo[1], summer:mo[4]+mo[5]+mo[6]+mo[7]};
+}
+function stCols(vals, labels, unit, show){
+  const max = Math.max(...vals, 1), top = vals.indexOf(Math.max(...vals));
+  return `<div class="stcols" style="grid-template-columns:repeat(${vals.length},minmax(0,1fr))">${vals.map((v,i)=>`<div class="stcol" data-tip="${labels[i]}: ${plural(v,unit)}"><span class="stv">${i===top?v:""}</span><i class="${i===top?"stpk":""}" style="height:${Math.max(v?3:0, v/max*100).toFixed(1)}%"></i><span class="stl">${show?show[i]:labels[i]}</span></div>`).join("")}</div>`;
+}
+function stRhythmPanel(){
+  const r = stRhythm(); if(r.n<6) return "";
+  const W = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], M = "JFMAMJJASOND".split("");
+  const tw = r.wd.indexOf(Math.max(...r.wd));
+  return `<div class="panel block"><h3>When you finish books</h3><p class="muted small">All ${r.n} dated finishes${r.years>1?`, over ${r.years} years`:""}.</p>
+    <div class="eyebrow" style="margin-top:.6rem">by day of the week</div>${stCols(r.wd, W, "book")}
+    <div class="eyebrow" style="margin-top:1rem">by month</div>${stCols(r.mo, M, "book")}
+    <p class="small" style="margin-top:.6rem">${["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][tw]} is your big finishing day.</p></div>`;
+}
+
+/* ---------- Speed ---------- */
+function stSpeed(){
+  const timed = readBooks().filter(b=>b.start && b.fin && b.p).map(b=>({b, d:Math.max(1, daysBetween(b.start, b.fin))})).filter(x=>x.d<365);
+  const g = {}; timed.forEach(x=>{ if(x.b.lane) (g[x.b.lane] ||= []).push(x.d); });
+  const lanes = Object.entries(g).filter(([,v])=>v.length>=3).map(([l,v])=>({label:l, v:median(v), n:v.length})).sort((a,b)=>b.v-a.v);
+  return {timed, lanes, med:median(timed.map(x=>x.d)), ppd:median(timed.map(x=>x.b.p/x.d))};
+}
+function stSpeedPanel(){
+  const s = stSpeed(); if(s.timed.length<4) return "";
+  const fast = [...s.timed].sort((a,b)=>b.b.p/b.d - a.b.p/a.d)[0];
+  return `<div class="panel block"><h3>How long books take you</h3>
+    <div class="kpis stkpis"><div class="kpi"><b>${Math.round(s.med)}</b><span>days per book, typically</span></div><div class="kpi"><b>${Math.round(s.ppd)}</b><span>pages a day</span></div></div>
+    ${s.lanes.length>=2?`<p class="muted small" style="margin:.8rem 0 .4rem">Typical days to finish, by genre</p>${hbars(s.lanes.map(l=>({label:l.label, v:Math.round(l.v)}))," days")}`:""}
+    ${fast?`<p class="small" style="margin-top:.6rem">Fastest: <b>${esc(fast.b.t)}</b>, ${fmt(fast.b.p)} pages in ${plural(fast.d,"day")}.</p>`:""}</div>`;
+}
+
+/* ---------- To-read pile ---------- */
+function stPile(){
+  const want = Object.entries(S.shelf).filter(([,e])=>e.st==="want").map(([id,e])=>({b:book(id), at:e.at})).filter(x=>x.b);
+  const now = new Date(), yAgo = new Date(now.getFullYear()-1, now.getMonth(), now.getDate()).toISOString().slice(0,10);
+  const last12 = readBooks().filter(b=>b.fin && b.fin>=yAgo).length, perMonth = last12/12;
+  const ages = want.map(x=>daysBetween(x.at, today()));
+  const oldest = [...want].sort((a,b)=>String(a.at).localeCompare(String(b.at)))[0];
+  return {n:want.length, perMonth, months: perMonth ? want.length/perMonth : null, ages, old: ages.filter(a=>a>365).length, oldest, med:median(ages)};
+}
+function stPilePanel(){
+  const p = stPile(); if(p.n<3) return "";
+  const B = [["Under 3 months",0,91],["3–6 months",91,183],["6–12 months",183,366],["1–2 years",366,731],["2+ years",731,1e9]];
+  return `<div class="panel block"><h3>Your to-read pile</h3>
+    <div class="kpis stkpis"><div class="kpi"><b>${p.n}</b><span>books waiting</span></div><div class="kpi"><b>${p.months==null?"–":p.months>=24?fmt1(p.months/12)+" yrs":Math.round(p.months)+" mo"}</b><span>to clear at your pace</span></div></div>
+    <p class="muted small" style="margin:.8rem 0 .4rem">How long they've been waiting</p>${hbars(B.map(([l,lo,hi])=>({label:l, v:p.ages.filter(a=>a>=lo && a<hi).length}))," books")}
+    ${p.oldest?`<p class="small" style="margin-top:.6rem">Waiting longest: <a href="#book=${encodeURIComponent(p.oldest.b.id)}">${esc(p.oldest.b.t)}</a>, added ${dateTxt(p.oldest.at)}.</p>`:""}</div>`;
+}
+
+/* ---------- Authors ---------- */
+function stAuthorsPanel(){
+  const read = readBooks(), au = {}; read.forEach(b=>(au[b.a] ||= []).push(b));
+  const multi = Object.entries(au).filter(([,v])=>v.length>=2);
+  if(!multi.length) return "";
+  const rows = multi.map(([a,v])=>{ const r = v.filter(b=>b.r); return {label:a, n:v.length, v: r.length ? r.reduce((x,b)=>x+b.r,0)/r.length : null, rn:r.length}; })
+    .filter(r=>r.v).sort((a,b)=>b.n-a.n || b.v-a.v).slice(0,8).map(r=>({label:r.label, v:r.v, n:r.n}));
+  const once = Object.values(au).filter(v=>v.length===1).length, tot = Object.keys(au).length;
+  return `<div class="panel block"><h3>Authors you come back to</h3><p class="muted small">Authors you've read at least twice, with your average score and number of books.</p>${dotPlot(rows, TP.raw)}
+    <p class="small" style="margin-top:.6rem">${pct(once,tot)}% of the ${tot} authors you've read, you've read only once.</p></div>`;
+}
+
+/* ---------- Score histogram ---------- */
+function stHistPanel(){
+  const bins = []; for(let v=0; v<100; v+=5) bins.push(v);
+  const c = bins.map(lo=>RATED.filter(b=>{ const p = pt(b.r); return p>=lo && (lo===95 ? p<=100 : p<lo+5); }).length);
+  const first = Math.max(0, c.findIndex(v=>v>0) - 1);
+  const vals = c.slice(first), labels = bins.slice(first).map(v=>String(v));
+  const sc = RATED.map(b=>pt(b.r)), med = median(sc);
+  const sd = Math.sqrt(sc.reduce((a,v)=>a+(v-pt(TP.raw))**2,0)/sc.length);
+  return `<div class="panel block"><h3>How you score</h3><p class="muted small">Every score you've given, in 5-point bands.</p>${stCols(vals, labels.map(l=>l+"–"+(+l+4)), "book", labels.map((l,i)=>i%2?"":l))}
+    <p class="small" style="margin-top:.6rem">Middle score <b>${Math.round(med)}</b>. ${sd<8?"You keep scores in a tight band, so small differences mean a lot.":sd>16?"You use the whole scale.":"Most scores sit within "+Math.round(sd)+" points of your average."}</p></div>`;
+}
