@@ -13,7 +13,9 @@ const pt = r => Math.round(r*20);
 const starTxt = r => r ? String(pt(r)) : "–";
 const rCls = r => !r ? "r0" : r>=4.5 ? "r5" : r>=4 ? "r4" : r>=3 ? "r3" : "r2";
 const TALK = ["","Light","Moderate","Heavy"], PACE = ["","Slow burn","Steady","Fast"];
-const today = () => new Date().toISOString().slice(0,10);
+// The reader's own calendar day, not UTC: a book finished on the evening of Dec 31 in the US belongs to the old year.
+const dayStr = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const today = () => dayStr(new Date());
 const dateTxt = d => d ? new Date(d+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}) : "";
 const meter = v => `<span class="meter" aria-hidden="true">${[1,2,3].map(i=>`<i class="${i<=v?"on":""}"></i>`).join("")}</span>`;
 const LENF = {any:["Any length",0,1e9], flight:["Under 300",0,300], short:["Under 350",0,350], medium:["350–499",350,500], long:["500–699",500,700], epic:["700+",700,1e9], "long+":["500+",500,1e9]};

@@ -114,7 +114,7 @@ function stRaceDraw(){
   if(last.ds.length) s += `<text x="${x(365)+6}" y="${ly+4}" font-size="11">${Y-1} · ${last.ds.length}</text>`;
   s += `<circle cx="${x(todayD)}" cy="${y(curN)}" r="4" fill="var(--accent)" stroke="var(--paper)" stroke-width="2"/><text x="${x(365)+6}" y="${cy+4}" font-size="11" class="sthi">${Y} · ${curN}</text>`;
   const d = curN - lastAt;
-  h.innerHTML = s + `</svg><p class="small">${last.ds.length?(d>0?`<b>${d} ahead</b> of where you were on this date last year (${lastAt}).`:d<0?`<b>${-d} behind</b> where you were on this date last year (${lastAt}).`:`Exactly level with this date last year.`):""}${g?` ${curN>=g?"Goal reached.":`On pace for about ${Math.round(curN/Math.max(1,todayD)*365)} of ${g}.`}`:""}</p>`;
+  h.innerHTML = s + `</svg><p class="small">${last.ds.length?(d>0?`<b>${d} ahead</b> of where you were on this date last year (${lastAt}).`:d<0?`<b>${-d} behind</b> where you were on this date last year (${lastAt}).`:`Exactly level with this date last year.`):""}${g?` ${curN>=g?"Goal reached.":todayD<21?`Too early in the year to project.`:`On pace for about ${Math.round(curN/todayD*365)} of ${g}.`}`:""}</p>`;
 }
 
 /* ---------- You vs. the catalog ---------- */
@@ -183,7 +183,7 @@ function stSpeedPanel(){
 /* ---------- To-read pile ---------- */
 function stPile(){
   const want = Object.entries(S.shelf).filter(([,e])=>e.st==="want").map(([id,e])=>({b:book(id), at:e.at})).filter(x=>x.b);
-  const now = new Date(), yAgo = new Date(now.getFullYear()-1, now.getMonth(), now.getDate()).toISOString().slice(0,10);
+  const now = new Date(), yAgo = dayStr(new Date(now.getFullYear()-1, now.getMonth(), now.getDate()));
   const last12 = readBooks().filter(b=>b.fin && b.fin>=yAgo).length, perMonth = last12/12;
   const ages = want.map(x=>daysBetween(x.at, today()));
   const oldest = [...want].sort((a,b)=>String(a.at).localeCompare(String(b.at)))[0];
