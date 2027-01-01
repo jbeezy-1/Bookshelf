@@ -165,13 +165,18 @@ function becauseRows(exclude){
 /* ---------- reading goal ---------- */
 const goalFor = y => (S.profile.goals||{})[y] || null;
 const finishedIn = y => readBooks().filter(b=>b.fin && b.fin.startsWith(String(y)));
+// What to compare a year against: all of the year before, or for the year in progress, only up to today's date in it.
+const yearBefore = y => { const all = finishedIn(y-1); return y===new Date().getFullYear() ? all.filter(b=>b.fin.slice(5)<=today().slice(5)) : all; };
+const vsYear = y => y===new Date().getFullYear() ? `this time in ${y-1}` : String(y-1);
 let GOALEDIT = false;
 function goalPanel(){
   const y = new Date().getFullYear(), g = goalFor(y), n = finishedIn(y).length;
   if(GOALEDIT || !g){
     if(!GOALEDIT && S.hints && S.hints["goal"+y]) return `<p class="muted small"><a href="#year" >Your ${y} in books</a> · <a href="#home" data-act="goaledit">Set a ${y} reading goal</a></p>`;
-    return `<div class="panel resultbar"><span><b>${g?"Change your":"Set a"} ${y} reading goal</b> <span class="muted small">How many books do you want to finish this year?</span></span>
-      <span class="actions"><input type="number" id="goal-n" min="1" max="500" value="${g||Math.max(12, n+4)}" style="width:6rem" aria-label="Books this year"><button class="btn" data-act="goalsave">Save</button>${g?`<button class="btn quiet" data-act="goaloff">Remove goal</button>`:`<button class="btn quiet" data-act="hint" data-k="goal${y}">No thanks</button>`}</span></div>`;
+    const last = finishedIn(y-1).length, lg = goalFor(y-1);
+    const ask = last ? `You finished ${last} book${last===1?"":"s"} in ${y-1}${lg?`, ${last>=lg?"reaching":"against"} your goal of ${lg}`:""}. How many this year?` : "How many books do you want to finish this year?";
+    return `<div class="panel resultbar"><span><b>${g?"Change your":"Set a"} ${y} reading goal</b> <span class="muted small">${ask}</span></span>
+      <span class="actions"><input type="number" id="goal-n" min="1" max="500" value="${g||Math.min(500, Math.max(last||12, n+4))}" style="width:6rem" aria-label="Books this year"><button class="btn" data-act="goalsave">Save</button>${g?`<button class="btn quiet" data-act="goaloff">Remove goal</button>`:`<button class="btn quiet" data-act="hint" data-k="goal${y}">No thanks</button>`}</span></div>`;
   }
   const start = new Date(y,0,1), end = new Date(y+1,0,1), frac = (Date.now()-start)/(end-start);
   const due = g*frac, diff = Math.round(n-due), pct = Math.min(100, Math.round(n/g*100));
@@ -186,11 +191,13 @@ function renderYear(){
   const all = readBooks(), years = [...new Set(all.filter(b=>b.fin).map(b=>+b.fin.slice(0,4)))].sort((a,b)=>b-a);
   const thisY = new Date().getFullYear(); if(!years.includes(thisY)) years.unshift(thisY);
   const y = YEAR && years.includes(YEAR) ? YEAR : years[0];
-  const books = finishedIn(y), prev = finishedIn(y-1), g = goalFor(y);
+  const books = finishedIn(y), prev = yearBefore(y), g = goalFor(y);
   const undated = all.filter(b=>!b.fin).length;
   const chips = years.length>1 ? `<div class="chips">${years.map(v=>`<button class="chip" data-year="${v}" aria-pressed="${v===y}">${v}</button>`).join("")}</div>` : "";
   const head = `<div class="block"><div class="eyebrow">Year in review</div><h1>Your ${y} in books</h1>${chips}${finishedIn(y).length?`<div class="actions"><button class="btn big wplay" data-act="wplay" data-y="${y}">▶ Play your ${y} Wrapped</button></div>`:""}</div>`;
-  if(!books.length){ $("#v-year").innerHTML = head + `<p class="empty">No finished books dated ${y} yet. Books count here once they have a finish date${undated?`. ${undated} of your read books ${undated===1?"doesn't":"don't"} have one: open them in My books to add it`:""}.</p>`; return; }
+  if(!books.length){
+    const last = finishedIn(y-1).length, back = y===thisY && last ? `<div class="panel resultbar"><span><b>${y} is a fresh shelf</b> <span class="muted small">You finished ${last} book${last===1?"":"s"} in ${y-1}.</span></span><span class="actions"><button class="btn" data-year="${y-1}">Look back at ${y-1}</button></span></div>` : "";
+    $("#v-year").innerHTML = head + back + `<p class="empty">No finished books dated ${y} yet. Books count here once they have a finish date${undated?`. ${undated} of your read books ${undated===1?"doesn't":"don't"} have one: open them in My books to add it`:""}.</p>`; return; }
   const pages = books.reduce((a,b)=>a+(b.p||0),0), rated = books.filter(b=>b.r), avg = rated.length ? rated.reduce((a,b)=>a+b.r,0)/rated.length : null;
   const top = [...rated].sort((a,b)=>b.r-a.r || (b.p||0)-(a.p||0));
   const best = top.filter(b=>b.r===top[0].r).slice(0,5);
@@ -217,7 +224,7 @@ function renderYear(){
   if(Object.keys(fm).length) facts.push(`Formats: ${Object.entries(fm).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<b>${n}</b> ${k==="audio"?(n===1?"audiobook":"audiobooks"):k==="ebook"?(n===1?"ebook":"ebooks"):"in print"}`).join(", ")}.`);
   if(seriesDone) facts.push(`${seriesDone} of your books were part of a series.`);
   if(dnf) facts.push(`You set aside ${dnf} book${dnf===1?"":"s"} without finishing. Life's short.`);
-  shift.forEach(x=>facts.push(`${x.d>0?"More":"Less"} <b>${esc(x.l)}</b> than ${y-1} (${x.d>0?"+":""}${x.d}).`));
+  shift.forEach(x=>facts.push(`${x.d>0?"More":"Less"} <b>${esc(x.l)}</b> than ${vsYear(y)} (${x.d>0?"+":""}${x.d}).`));
   const shelf = [...books].sort((a,b)=>String(a.fin).localeCompare(String(b.fin)));
   $("#v-year").innerHTML = head + `
   <div class="kpis">
@@ -225,7 +232,7 @@ function renderYear(){
     <div class="kpi"><b>${fmt(pages)}</b><span>pages</span></div>
     <div class="kpi"><b>${avg?pt(avg):"–"}</b><span>average rating</span></div>
     <div class="kpi"><b>${fmt(pages/ (y===thisY ? Math.max(1,(Date.now()-new Date(y,0,1))/864e5) : 365))}</b><span>pages a day</span></div>
-    <div class="kpi"><b>${prev.length?(books.length-prev.length>=0?"+":"")+(books.length-prev.length):"–"}</b><span>vs. ${y-1}</span></div>
+    <div class="kpi"><b>${prev.length?(books.length-prev.length>=0?"+":"")+(books.length-prev.length):"–"}</b><span>vs. ${vsYear(y)}</span></div>
     <div class="kpi"><b>${lanes[0]?esc(lanes[0].label):"–"}</b><span>top genre</span></div>
   </div>
   ${g?`<div class="block"><div class="progress"><i style="width:${Math.min(100,Math.round(books.length/g*100))}%"></i></div><p class="muted small">${books.length>=g?`Goal of ${g} reached.`:`${g-books.length} to go to reach your goal of ${g}.`}</p></div>`:""}
@@ -274,7 +281,7 @@ const pick = (o) => Object.entries(o).sort((a,b)=>b[1]-a[1]);
 function yearStats(y){
   const books = finishedIn(y).sort((a,b)=>String(a.fin).localeCompare(String(b.fin)));
   if(!books.length) return null;
-  const prev = finishedIn(y-1), pages = books.reduce((a,b)=>a+(b.p||0),0);
+  const prev = yearBefore(y), pages = books.reduce((a,b)=>a+(b.p||0),0);
   const rated = books.filter(b=>b.r), avg = rated.length ? rated.reduce((a,b)=>a+b.r,0)/rated.length : null;
   const top = [...rated].sort((a,b)=>b.r-a.r || (PREFS.favorites.includes(b.id)?1:0)-(PREFS.favorites.includes(a.id)?1:0) || (b.p||0)-(a.p||0));
   const lanes = {}, tags = {}, auth = {}, months = Array(12).fill(0);
@@ -297,7 +304,7 @@ function wrappedSlides(st){
   const nm = S.profile.name ? esc(S.profile.name) : "";
   S2.push({bg:"g1", html:`<p class="wk">${nm?nm+", ":""}your</p><h1 class="wbig">${y}<br>in books</h1><p class="ws">Let's look back at what you read.</p><p class="wtap">Tap to continue</p>`});
   S2.push({bg:"g2", html:`<p class="wk">This year you finished</p><div class="wnum" data-count="${n}">${n}</div><p class="wh">book${n===1?"":"s"}</p>
-    <p class="ws">${st.goal ? (n>=st.goal ? `Your goal was ${st.goal}. You beat it${n>st.goal?` by ${n-st.goal}`:""}.` : `${Math.round(n/st.goal*100)}% of your goal of ${st.goal}.`) : ""} ${st.prev.length ? (n>st.prev.length ? `That's ${n-st.prev.length} more than ${y-1}.` : n<st.prev.length ? `${st.prev.length} in ${y-1}, so a quieter year.` : `Same as ${y-1}. Consistent.`) : ""}</p>`});
+    <p class="ws">${st.goal ? (n>=st.goal ? `Your goal was ${st.goal}. You ${n>st.goal?`beat it by ${n-st.goal}`:"hit it exactly"}.` : `${Math.round(n/st.goal*100)}% of your goal of ${st.goal}.`) : ""} ${st.prev.length ? (n>st.prev.length ? `That's ${n-st.prev.length} more than ${vsYear(y)}.` : n<st.prev.length ? `${y===new Date().getFullYear() ? `You were at ${st.prev.length} by ${vsYear(y)}.` : `${st.prev.length} in ${y-1}, so a quieter year.`}` : `Same as ${vsYear(y)}. Consistent.`) : ""}</p>`});
   if(st.pages) S2.push({bg:"g3", html:`<p class="wk">That's</p><div class="wnum" data-count="${st.pages}">${fmt(st.pages)}</div><p class="wh">pages</p>
     <p class="ws">About ${fmt(hrs)} hours of reading${hrs>=24?`, or ${fmt1(hrs/24)} full days`:""}. Stacked up, roughly ${st.pages*0.1>=100 ? fmt1(st.pages*0.1/100)+" meters" : Math.round(st.pages*0.1)+" centimeters"} of paper.</p>
     <p class="ws">Or War and Peace ${fmt1(st.pages/1225)} times over.</p>`});

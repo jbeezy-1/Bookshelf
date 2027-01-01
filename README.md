@@ -41,6 +41,7 @@ Everything you enter is saved in your own browser on your own device. Nothing is
 - `catalog.js` — the book catalog (generated; one row per book)
 - `catalog-tags.js` — extra themes for books in `catalog.js` (every book now has at least four)
 - `catalog-blurbs.js` — the longer, spoiler-free 2–3 sentence description for every catalog book, shown on its page and when you expand it in a list (the one-line hook stays in the catalog rows). Books added in the editor can carry their own description instead.
+- `tests/` — browser checks that run on every pull request: `smoke.mjs` opens every view, `dates.mjs` covers evenings, time zones and New Year
 - `editor.html` — catalog editor for the site owner: fill in a book, download the updated `catalog-new.js`, upload it
 - `catalog-new.js` — books added by hand on top of the generated catalog (recent releases and missing series entries). The block between the EXPANSION markers is generated from batch files; add books outside it or via the editor.
 - `catalog-fields.js` — extra fields for every book, keyed by id: sub-genre family, tone (cozy to bleak), audience (adult, YA, middle grade) and heat level for romance, plus extra theme words. Generated.

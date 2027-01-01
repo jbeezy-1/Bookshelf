@@ -605,6 +605,14 @@ window.addEventListener("storage", e=>{
   if(!typing && S.profile.onboarded && $("#sheet").hidden && $("#wrapped").hidden) renderView(current);
   toast("Updated with changes from another tab.");
 });
+// Left open overnight (usual for a phone app): when it comes back on a new day, redraw so dates, goals and the year are right.
+let shownDay = today();
+document.addEventListener("visibilitychange", ()=>{
+  if(document.hidden || today()===shownDay) return;
+  const a = document.activeElement; if(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  shownDay = today(); VIEWS.forEach(v=>dirty.add(v));
+  if(S.profile.onboarded && $("#sheet").hidden && $("#wrapped").hidden && VIEWS.includes(current)) renderView(current);
+});
 let rz; window.addEventListener("resize", ()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(current==="taste") scatter(); if(current==="home") fitCases(); },150); });
 
 /* When the catalog gains a book someone had added by hand (or from Goodreads), move their entry onto

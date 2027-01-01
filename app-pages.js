@@ -109,7 +109,7 @@ function renderTaste(){
   if(RATED.length<3){ $("#v-taste").innerHTML = `<div class="block"><div class="eyebrow">My taste</div><h2>Your patterns show up here</h2><p class="empty">Rate at least three books you've read. With ten or more, the charts get genuinely telling.</p><div class="actions"><button class="btn" data-act="addbook">Add a book you've read</button></div></div>`; return; }
   const ref = TP.raw;
   const tagRows = Object.entries(TP.aff).filter(([,v])=>v.n>=2).sort((a,b)=>b[1].avg-a[1].avg||b[1].n-a[1].n).map(([t,v])=>({label:TAGS[t]||t, v:v.avg, n:v.n, bold:PREFS.hooks.includes(t)}));
-  const months = []; const now = new Date(); for(let i=11;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1); months.push([d.toISOString().slice(0,7), d.toLocaleDateString("en-US",{month:"short"})+" '"+String(d.getFullYear()).slice(2)]); }
+  const months = []; const now = new Date(); for(let i=11;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1); months.push([dayStr(d).slice(0,7), d.toLocaleDateString("en-US",{month:"short"})+" '"+String(d.getFullYear()).slice(2)]); }
   const read = readBooks();
   const perMonth = months.map(([k,l])=>({label:l, v:read.filter(b=>b.fin&&b.fin.startsWith(k)).length}));
   const dec = {}; read.forEach(b=>{ if(b.y){ const d=b.y<1900?"Before 1900":Math.floor(b.y/10)*10+"s"; dec[d]=(dec[d]||0)+1; } });
@@ -200,10 +200,11 @@ function heatmap(){
   const start = new Date(end); start.setDate(start.getDate() - days + 1); start.setDate(start.getDate() - start.getDay());
   const fins = {}; readBooks().forEach(b=>{ if(b.fin) fins[b.fin] = (fins[b.fin]||[]).concat(b.t); });
   const cells = []; let active = 0, streak = 0, best = 0, run = 0, pages = 0;
+  const now = dayStr(end);
   for(let d = new Date(start); d <= end; d.setDate(d.getDate()+1)){
-    const k = d.toISOString().slice(0,10), n = S.log[k]||0, f = fins[k];
+    const k = dayStr(d), n = S.log[k]||0, f = fins[k];
     const lvl = n>=60?4:n>=30?3:n>=10?2:(n>0||f)?1:0;
-    if(lvl){ active++; run++; best = Math.max(best, run); } else run = 0;
+    if(lvl){ active++; run++; best = Math.max(best, run); } else if(k!==now) run = 0; // today isn't over, so an empty today doesn't end a streak
     pages += n;
     cells.push(`<i class="h${lvl}" title="${dateTxt(k)}${n?`: ${n} pages`:""}${f?` · finished ${esc(f.join(", "))}`:""}"></i>`);
   }
